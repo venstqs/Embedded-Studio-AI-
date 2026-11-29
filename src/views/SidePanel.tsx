@@ -51,6 +51,12 @@ interface Props {
   onToggleBreakpoint: (line: number) => void;
   pausedLine: number | null;
   debug: { onContinue: () => void; onStep: () => void; onPause: () => void } | null;
+  /** Problems found by checking the code against the wiring, by line. */
+  lint: { line: number; level: 'error' | 'warn' | 'info'; text: string }[];
+  /** A request to show a line (the counter repeats the same line). */
+  goLine: { line: number; n: number } | null;
+  /** Live values shown at the end of the lines that declare them. */
+  inlineValues: { line: number; text: string }[];
 }
 
 export default function SidePanel(p: Props) {
@@ -141,6 +147,16 @@ const CONSTS: Completion[] = ([
 const KWS: Completion[] = ['void', 'int', 'long', 'unsigned', 'float', 'double', 'bool', 'byte', 'char', 'String', 'const', 'if', 'else', 'for', 'while', 'switch', 'case', 'break', 'continue', 'return']
   .map(label => ({ label, insert: label, sig: '', doc: '', kind: 'kw' as const }));
 const KNOWN = new Set([...API, ...CONSTS, ...KWS].map(c => c.label));
+/** Functions on library objects (a strip, a servo, a screen, a sensor), offered after `name.`. */
+const OBJ_METHODS: [string, string, string][] = [
+  ['begin', '', 'Start it. Call once in setup().'], ['show', '', 'Send the colours to the LEDs. Nothing changes until you call it.'],
+  ['setPixelColor', 'index, color', 'Set one LED. Use Color(r, g, b) or ColorHSV(hue) for the colour.'], ['clear', '', 'Set every LED to off (call show() after).'],
+  ['setBrightness', '0-255', 'Dim the whole strip.'], ['numPixels', '', 'How many LEDs the strip has.'], ['fill', 'color', 'Set every LED to one colour.'],
+  ['Color', 'r, g, b', 'Pack red, green and blue (0 to 255) into one colour.'], ['ColorHSV', 'hue', 'A colour from the wheel: hue 0 to 65535.'], ['gamma32', 'color', 'Correct a colour so fades look smooth to the eye.'],
+  ['attach', 'pin', 'Connect a servo to a pin.'], ['write', 'angle', 'Turn a servo to an angle, 0 to 180.'], ['read', '', 'The angle the servo was last told.'],
+  ['init', '', 'Start the screen.'], ['backlight', '', 'Turn the backlight on.'], ['setCursor', 'col, row', 'Move the cursor. Columns and rows count from 0.'],
+  ['print', 'value', 'Write text or a number at the cursor.'], ['readTemperature', '', 'Temperature in °C.'], ['readHumidity', '', 'Relative humidity in %.'],
+];
 
 // ---------- Code ----------
 
@@ -178,7 +194,7 @@ function saveFile(name: string, text: string, type = 'text/plain') {
 }
 
 function Code(p: Props) {
-  const { project, boardName, problem, onVerify, onSettings, onToast, codeLocked, breakpoints, onToggleBreakpoint, pausedLine, debug } = p;
+  const { project, boardName, problem, onVerify, onSettings, onToast, codeLocked, breakpoints, onToggleBreakpoint, pausedLine, debug, lint, goLine, inlineValues } = p;
   const running = p.running || codeLocked;
   const setCode = (c: string) => { if (!codeLocked) p.setCode(c); };
   const { editor } = useSettings();
@@ -191,6 +207,57 @@ function Code(p: Props) {
   const [find, setFind] = useState<{ q: string; r: string; i: number } | null>(null);
   const area = () => document.getElementById('sketch') as HTMLTextAreaElement | null;
   const gutter = useRef<HTMLDivElement>(null);
+  /** Width of one character and of the gutter, for marks drawn over the code. */
+  const [cw, setCw] = useState(0);
+  const [gw, setGw] = useState(0);
+  useLayoutEffect(() => {
+    const measure = () => {
+      const ta = area();
+      if (!ta) return;
+      const ctx = document.createElement('canvas').getContext('2d')!;
+      ctx.font = `${editor.fontSize}px ${getComputedStyle(ta).fontFamily}`;
+      setCw(ctx.measureText('M'.repeat(20)).width / 20);
+    };
+    measure();
+    document.fonts?.ready.then(measure).catch(() => {});
+  }, [editor.fontSize]);
+  useLayoutEffect(() => {
+    const el = gutter.current;
+    if (!el) { setGw(0); return; }
+    const ro = new ResizeObserver(() => setGw(el.offsetWidth));
+    ro.observe(el);
+    setGw(el.offsetWidth);
+    return () => ro.disconnect();
+  }, [editor.lineNumbers, editor.wrap]);
+  const codeLines = useMemo(() => code.split('\n'), [code]);
+  const lintAt = useMemo(() => {
+    const m = new Map<number, { level: 'error' | 'warn' | 'info'; text: string[] }>();
+    for (const l of lint) {
+      const cur = m.get(l.line);
+      const rank = { error: 2, warn: 1, info: 0 } as const;
+      if (!cur) m.set(l.line, { level: l.level, text: [l.text] });
+      else { cur.text.push(l.text); if (rank[l.level] > rank[cur.level]) cur.level = l.level; }
+    }
+    return m;
+  }, [lint]);
+  const [goto, setGoto] = useState<string | null>(null);
+  const [flash, setFlash] = useState<{ line: number; n: number } | null>(null);
+  /** Scroll a line into view, select it, and flash it so the eye finds it. */
+  const jumpTo = (line: number) => {
+    const ln = Math.max(1, Math.min(codeLines.length, line));
+    const sc = scroller.current, ta = area();
+    sc?.scrollTo({ top: Math.max(0, 12 + (ln - 1) * lh - sc.clientHeight / 3), behavior: 'smooth' });
+    if (ta && !running) {
+      let at = 0;
+      for (let i = 0; i < ln - 1; i++) at += codeLines[i].length + 1;
+      ta.focus({ preventScroll: true });
+      ta.setSelectionRange(at, at + codeLines[ln - 1].length);
+      readPos();
+    }
+    setFlash(f => ({ line: ln, n: (f?.n ?? 0) + 1 }));
+  };
+  useEffect(() => { if (goLine) jumpTo(goLine.line); }, [goLine]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!flash) return; const t = setTimeout(() => setFlash(null), 1400); return () => clearTimeout(t); }, [flash]);
 
   // ---- autocomplete ----
   const [ac, setAc] = useState<{ items: Completion[]; i: number; from: number; to: number; x: number; y: number; up: boolean } | null>(null);
@@ -229,7 +296,11 @@ function Code(p: Props) {
     if (inText || (!force && (!m || (m[0].length < 2 && !m[0].includes('.'))))) { setAc(null); return; }
     const prefix = m?.[0] ?? '', low = prefix.toLowerCase();
     const items: Completion[] = [], seen = new Set<string>();
-    for (const c of [...API, ...CONSTS, ...KWS, ...words]) {
+    const dot = prefix.indexOf('.');
+    const pool = dot > 0 && !prefix.startsWith('Serial.')
+      ? OBJ_METHODS.map(([name, args, doc]) => ({ label: `${prefix.slice(0, dot)}.${name}`, insert: `${prefix.slice(0, dot)}.${name}()`, sig: `(${args})`, doc, kind: 'fn' as const }))
+      : [...API, ...CONSTS, ...KWS, ...words];
+    for (const c of pool) {
       if (items.length >= 8) break;
       if (seen.has(c.label) || c.label === prefix || !c.label.toLowerCase().startsWith(low)) continue;
       seen.add(c.label); items.push(c);
@@ -290,6 +361,45 @@ function Code(p: Props) {
     if ((e.ctrlKey || e.metaKey) && e.key === ' ') { e.preventDefault(); suggest(true); return; }
     typed.current = !e.ctrlKey && !e.metaKey && !e.altKey && ((e.key.length === 1 && /[\w.]/.test(e.key)) || (e.key === 'Backspace' && !!ac));
     if (e.key === 'F9') { e.preventDefault(); onToggleBreakpoint(ta.value.slice(0, ta.selectionStart).split('\n').length); return; }
+    {
+      const mod = e.ctrlKey || e.metaKey, v = ta.value, a = ta.selectionStart, b = ta.selectionEnd;
+      // The whole lines the selection touches.
+      const s = v.lastIndexOf('\n', a - 1) + 1;
+      let end = v.indexOf('\n', b > a && v[b - 1] === '\n' ? b - 1 : b);
+      if (end < 0) end = v.length;
+      if (mod && e.key.toLowerCase() === 'g') { e.preventDefault(); setGoto(''); return; }
+      if (mod && e.key === '/') {
+        e.preventDefault();
+        const block = v.slice(s, end), ls = block.split('\n'), filled = ls.filter(l => l.trim());
+        if (!filled.length) return;
+        const off = filled.every(l => /^\s*\/\//.test(l));
+        const ind = Math.min(...filled.map(l => l.match(/^\s*/)![0].length));
+        const next = ls.map(l => (!l.trim() ? l : off ? l.replace(/^(\s*)\/\/ ?/, '$1') : `${l.slice(0, ind)}// ${l.slice(ind)}`)).join('\n');
+        setCode(v.slice(0, s) + next + v.slice(end));
+        caret.current = a === b && ls.length === 1 ? [Math.max(s, a + next.length - block.length), Math.max(s, a + next.length - block.length)] : [s, s + next.length];
+        return;
+      }
+      if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        e.preventDefault();
+        const block = v.slice(s, end);
+        if (e.shiftKey) { // duplicate the lines, keeping the caret on the copy below or above
+          setCode(v.slice(0, end) + '\n' + block + v.slice(end));
+          const d = e.key === 'ArrowDown' ? block.length + 1 : 0;
+          caret.current = [a + d, b + d];
+        } else if (e.key === 'ArrowUp' && s > 0) { // move up past the line above
+          const ps = v.lastIndexOf('\n', s - 2) + 1, prev = v.slice(ps, s - 1);
+          setCode(v.slice(0, ps) + block + '\n' + prev + v.slice(end));
+          caret.current = [a - prev.length - 1, b - prev.length - 1];
+        } else if (e.key === 'ArrowDown' && end < v.length) { // move down past the line below
+          let ne = v.indexOf('\n', end + 1);
+          if (ne < 0) ne = v.length;
+          const nextLine = v.slice(end + 1, ne);
+          setCode(v.slice(0, s) + nextLine + '\n' + block + v.slice(ne));
+          caret.current = [a + nextLine.length + 1, b + nextLine.length + 1];
+        }
+        return;
+      }
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); setFind(f => f ?? { q: ta.value.slice(ta.selectionStart, ta.selectionEnd), r: '', i: 0 }); return; }
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'i') { e.preventDefault(); setCode(format(code, editor.tabSize)); return; }
     if (!editor.autoClose || running || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -365,11 +475,13 @@ function Code(p: Props) {
           <button className="btn btn-ghost btn-sm ml-1 gap-1 text-[11px]" onClick={debug.onPause} data-tip="Pause at the next line  F8"><Pause size={12} aria-hidden="true" />Pause</button>
         ))}
         <span className="flex-1" />
-        <button className="btn btn-ghost btn-sm gap-1.5" onClick={onVerify} disabled={!boardName} data-tip="Check that the code compiles">
-          <CircleCheck size={14} aria-hidden="true" /><span className="hidden xl:inline">Verify</span>
-        </button>
+        {!p.running && (
+          <button className="btn btn-ghost btn-sm gap-1.5" onClick={onVerify} disabled={!boardName} data-tip="Check that the code compiles">
+            <CircleCheck size={14} aria-hidden="true" /><span className="hidden xl:inline">Verify</span>
+          </button>
+        )}
         <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setFind(f => (f ? null : { q: '', r: '', i: 0 }))} aria-pressed={!!find} aria-label="Find and replace" data-tip="Find  Ctrl F"><Search size={14} /></button>
-        <Menu label="Insert a snippet" align="right" trigger={<Sparkles size={14} />} items={SNIPPETS.map(s => ({ label: s.label, hint: s.hint, run: () => insert(s.code) }))} />
+        {!p.running && <Menu label="Insert a snippet" align="right" trigger={<Sparkles size={14} />} items={SNIPPETS.map(s => ({ label: s.label, hint: s.hint, run: () => insert(s.code) }))} />}
         <Menu label="More code actions" align="right" trigger={<Ellipsis size={15} />} items={[
           { label: 'Tidy indentation', hint: 'Ctrl Shift I', icon: <TextAlignStart size={14} />, run: () => { if (!running) { setCode(format(code, editor.tabSize)); onToast('Tidied the indentation'); } } },
           { label: editor.wrap ? 'Turn off word wrap' : 'Wrap long lines', icon: <WrapText size={14} />, run: () => setSettings('editor', { wrap: !editor.wrap }) },
@@ -380,6 +492,14 @@ function Code(p: Props) {
         ]} />
       </div>
 
+      {goto !== null && (
+        <div className="flex shrink-0 items-center gap-1.5 border-b border-line bg-surface-2 p-2">
+          <input autoFocus className="input h-7 flex-1 font-mono text-[12px]" inputMode="numeric" placeholder={`Go to line, 1 to ${codeLines.length}`} value={goto}
+            onChange={e => setGoto(e.target.value.replace(/\D/g, ''))}
+            onKeyDown={e => { if (e.key === 'Enter' && goto) { const n = +goto; setGoto(null); setTimeout(() => jumpTo(n), 0); } if (e.key === 'Escape') { setGoto(null); area()?.focus(); } }} />
+          <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setGoto(null)} aria-label="Close go to line"><X size={13} /></button>
+        </div>
+      )}
       {find && (
         <div className="flex shrink-0 flex-col gap-1.5 border-b border-line bg-surface-2 p-2">
           <div className="flex items-center gap-1">
@@ -409,10 +529,11 @@ function Code(p: Props) {
                 const n = i + 1, bp = breakpoints.includes(n);
                 return (
                   <button key={i} type="button" tabIndex={-1} onClick={() => onToggleBreakpoint(n)} aria-pressed={bp}
-                    aria-label={bp ? `Remove the breakpoint on line ${n}` : `Pause on line ${n}`}
+                    aria-label={bp ? `Remove the breakpoint on line ${n}` : `Pause on line ${n}`} title={lintAt.get(n)?.text.join('\n')}
                     className="group flex w-full items-center justify-end gap-1.5 pl-1.5 text-right" style={{ height: lh }}>
                     <span className={`h-2 w-2 shrink-0 rounded-full ${bp ? 'bg-bad shadow-[0_0_0_2px_color-mix(in_srgb,var(--bad)_25%,transparent)]' : 'group-hover:bg-bad/40'}`} aria-hidden="true" />
-                    <span className={problem?.line === n ? 'rounded-sm bg-bad px-1 font-semibold text-white' : pausedLine === n ? 'px-1 font-semibold text-warn' : pos.ln === n ? 'px-1 text-[var(--code-fg)]' : 'px-1'}>{n}</span>
+                    <span className={problem?.line === n ? 'rounded-sm bg-bad px-1 font-semibold text-white' : pausedLine === n ? 'px-1 font-semibold text-warn'
+                      : lintAt.get(n)?.level === 'error' ? 'px-1 font-semibold text-bad' : lintAt.get(n)?.level === 'warn' ? 'px-1 font-semibold text-warn' : pos.ln === n ? 'px-1 text-[var(--code-fg)]' : 'px-1'}>{n}</span>
                   </button>
                 );
               })}
@@ -421,6 +542,19 @@ function Code(p: Props) {
           {pausedLine !== null && (
             <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 z-[11]" style={{ top: 12 + (pausedLine - 1) * lh, height: lh, background: 'color-mix(in srgb, var(--warn) 15%, transparent)', boxShadow: 'inset 3px 0 0 var(--warn)' }} />
           )}
+          {flash && (
+            <div key={flash.n} aria-hidden="true" className="line-flash pointer-events-none absolute inset-x-0 z-[11]" style={{ top: 12 + (flash.line - 1) * lh, height: lh }} />
+          )}
+          {cw > 0 && !editor.wrap && [...lintAt].filter(([, l]) => l.level !== 'info').concat(problem?.kind === 'build' ? [[problem.line, { level: 'error' as const, text: [] }]] : []).map(([line, l]) => {
+            const text = codeLines[line - 1] ?? '', ind = text.match(/^\s*/)![0].length, len = Math.max(1, text.trimEnd().length - ind);
+            return <div key={`sq${line}`} aria-hidden="true" className={`squiggle pointer-events-none absolute z-[12] ${l.level === 'error' ? 'text-bad' : 'text-warn'}`} style={{ top: 12 + line * lh - 5, left: (showGutter ? gw : 0) + 12 + ind * cw, width: len * cw, height: 4 }} />;
+          })}
+          {cw > 0 && !editor.wrap && inlineValues.length > 0 && [...inlineValues.reduce((m, v) => m.set(v.line, [...(m.get(v.line) ?? []), v.text]), new Map<number, string[]>())].map(([line, texts]) => (
+            <span key={`iv${line}`} aria-hidden="true" className="inline-value pointer-events-none absolute z-[12] truncate rounded px-1.5 font-mono"
+              style={{ top: 12 + (line - 1) * lh + 2, height: lh - 4, lineHeight: `${lh - 4}px`, left: (showGutter ? gw : 0) + 12 + ((codeLines[line - 1] ?? '').trimEnd().length + 2) * cw, fontSize: Math.max(10, editor.fontSize - 1.5) }}>
+              {texts.join('   ')}
+            </span>
+          ))}
           {ac && (
             <div role="listbox" aria-label="Suggestions" className="popover absolute z-20 w-[330px] max-w-[calc(100%-16px)] overflow-hidden p-1 font-sans"
               style={{ left: Math.max(8, ac.x), top: ac.y, transform: ac.up ? 'translateY(-100%)' : undefined }}>

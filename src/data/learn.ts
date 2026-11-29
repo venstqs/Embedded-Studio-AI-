@@ -38,6 +38,12 @@ export const LESSONS: Record<PartType, Lesson> = {
     facts: [['Needs about', '2 V (red) to 3 V (blue)'], ['Comfortable current', '10 to 20 mA'], ['Lifetime', 'tens of thousands of hours']],
     watchOut: 'With no resistor an LED takes far too much current and dies in a moment. Backwards, it simply stays dark.',
   },
+  neopixel: {
+    how: 'Each square on the strip is three tiny LEDs, red, green and blue, with a small chip beside them. The board sends a stream of colours down one data wire. The first chip keeps the first colour and passes the rest along, so a single pin can drive dozens of LEDs.',
+    wiring: ['DIN goes to any digital pin. Pin 6 is the usual choice.', '5V to the board’s 5V, GND to GND.', 'Use the Adafruit NeoPixel library, and call strip.show() to send the colours.'],
+    facts: [['Colours per LED', 'over 16 million'], ['Data wires', 'just one'], ['At full white', 'about 60 mA per LED']],
+    watchOut: 'Nothing changes until strip.show() runs. A long strip at full white draws more current than USB can give, so keep the brightness down.',
+  },
   rgb_led: {
     how: 'An RGB LED is a red, a green and a blue LED sharing one case. By dimming each one with PWM you can mix almost any color, the same way a phone screen does.',
     wiring: ['Longest leg is the shared cathode: connect it to ground.', 'Give each color leg its own 220 Ω resistor.', 'Use PWM pins (the ~ ones) so you can fade each color.'],

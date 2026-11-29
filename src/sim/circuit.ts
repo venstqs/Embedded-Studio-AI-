@@ -55,6 +55,18 @@ class UnionFind {
 
 interface Solution { v: Float64Array; i: number[]; ib: number[]; ic: number[] }
 
+/**
+ * A NeoPixel colour as it looks on screen. The LED's brightness setting scales
+ * the light, then a display gamma keeps dim colours visible the way they are
+ * to the eye. Null when the LED is dark.
+ */
+function pixelCss(c: number, bright: number): string | null {
+  const k = bright / 255;
+  const ch = (v: number) => Math.round(255 * Math.pow(Math.min(1, ((v & 255) / 255) * k), 1 / 2.2));
+  const r = ch(c >> 16), g = ch(c >> 8), b = ch(c);
+  return r + g + b < 12 ? null : `rgb(${r},${g},${b})`;
+}
+
 export class Circuit {
   parts: Part[];
   board: Part | null;
@@ -214,6 +226,7 @@ export class Circuit {
         case 'buzzer': R(N(p, '+'), N(p, '-'), 800); break;
         case 'relay': R(N(p, 'IN'), N(p, 'GND'), 50000); R(N(p, 'VCC'), N(p, 'GND'), 70); break;
         case 'servo': R(N(p, 'VCC'), N(p, 'GND'), 500); N(p, 'SIG'); break;
+        case 'neopixel': R(N(p, 'VCC'), N(p, 'GND'), 1000); N(p, 'DIN'); break;
         case 'lcd': R(N(p, 'VCC'), N(p, 'GND'), 200); break;
         case 'dht11': R(N(p, 'VCC'), N(p, 'GND'), 5000); N(p, 'DATA'); break;
         case 'ultrasonic': R(N(p, 'VCC'), N(p, 'GND'), 330); N(p, 'ECHO'); N(p, 'TRIG'); break;
@@ -467,7 +480,7 @@ export class Circuit {
   }
 
   /** What every part is doing, given the last solve and the sketch's library state. */
-  live(rt: { servos: Map<number, number>; tones: Map<number, { hz: number }>; lcd: { on: boolean; backlight: boolean; rows: string[] } } | null): Record<string, Live> {
+  live(rt: { servos: Map<number, number>; tones: Map<number, { hz: number }>; lcd: { on: boolean; backlight: boolean; rows: string[] }; pixels: Map<number, { shown: number[]; bright: number }> } | null): Record<string, Live> {
     const out: Record<string, Live> = {};
     const note = (p: Part, text: string) => this.notes.push({ partId: p.id, text });
     const amps = (part: string, ch: number) => { const k = this.diodes.findIndex(d => d.part === part && d.ch === ch); return k < 0 ? 0 : this.amps[k]; };
@@ -539,6 +552,14 @@ export class Circuit {
           if (hz && !grounded) hz = 0;
           if (!hz && this.drop(p, '+', '-') > 2.5) hz = 2300;
           out[p.id] = { hz };
+          break;
+        }
+        case 'neopixel': {
+          const strip = rt ? this.boardPinsOn(ref(p.id, 'DIN')).map(n => rt.pixels.get(n)).find(s => s) : undefined;
+          const ok = this.powered(p, 3.5);
+          if (strip && !ok) note(p, 'This strip has no power. Wire 5V to 5V and GND to GND.');
+          if (rt && rt.pixels.size && !strip && ok) note(p, 'The strip is not on the pin the sketch sends colours to. Check the wire to DIN.');
+          out[p.id] = { on: ok, pixels: ok && strip ? strip.shown.slice(0, 8).map(c => pixelCss(c, strip.bright)) : undefined };
           break;
         }
         case 'servo': {

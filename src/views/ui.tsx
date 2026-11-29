@@ -192,6 +192,10 @@ const SHORTCUTS: [string, [string[], string][]][] = [
     [['Ctrl', 'Shift', 'I'], 'Tidy indentation'],
     [['Tab'], 'Indent'],
     [['Ctrl', 'Space'], 'Suggest functions and names'],
+    [['Ctrl', '/'], 'Comment or uncomment lines'],
+    [['Alt', '↑', '↓'], 'Move lines up or down'],
+    [['Shift', 'Alt', '↓'], 'Duplicate lines'],
+    [['Ctrl', 'G'], 'Go to line'],
   ]],
   ['Debugging', [
     [['F9'], 'Breakpoint on this line (or click its number)'],

@@ -13,6 +13,8 @@ export interface Model {
   demo?: { label: string; start: number; read: (v: number) => string; apply: (v: number) => void };
   /** Called every frame with the seconds since the last one, for parts that move by themselves. */
   tick?: (dt: number) => void;
+  /** For LED strips: light each LED with a CSS colour, or leave it dark with null. */
+  pixels?: (colors?: (string | null)[]) => void;
 }
 
 type Opt = { rx?: number; ry?: number; rz?: number; metal?: number; rough?: number; opacity?: number; emissive?: number };
@@ -999,6 +1001,40 @@ function scope(): Model {
   };
 }
 
+function neopixel(): Model {
+  const g = new THREE.Group();
+  const u = 2.54 / 12; // millimetres per unit of the 2D layout, so the strip lines up with its drawing
+  for (const x of [-2.54, 0, 2.54]) box(g, 0.64, 9, 0.64, GOLD, x, 1.5, 0, metal);
+  box(g, 7.6, 2.5, 2.5, BLACK, 0, 1.25, 0);
+  const z = -18 * u, x0 = -18 * u, len = 186 * u;
+  box(g, len, 1.6, 24 * u, 0x15171b, x0 + len / 2, 6.8, z, { rough: 0.6 });
+  const px: THREE.MeshStandardMaterial[] = [];
+  for (let i = 0; i < 8; i++) {
+    const cx = i * 22 * u;
+    box(g, 3.4, 1.1, 3.4, 0xf3f2ec, cx, 8.1, z, { rough: 0.4 });
+    const m = mat(0xe3e2db, { rough: 0.2 });
+    place(new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 0.5, 28), m), g, cx, 8.8, z);
+    px.push(m);
+  }
+  const show = (colors?: (string | null)[]) => px.forEach((m, i) => {
+    const c = colors?.[i];
+    if (c) { m.color.set(c); m.emissive.set(c); m.emissiveIntensity = 1.8; } else { m.color.setHex(0xe3e2db); m.emissive.setHex(0x000000); m.emissiveIntensity = 0; }
+  });
+  return {
+    group: g,
+    callouts: [
+      { at: [0, 9.6, z], title: 'WS2812 LED', text: 'A red, a green and a blue LED with a tiny chip that listens for its own colour.' },
+      { at: [7 * 22 * u, 9.6, z], title: 'The data chain', text: 'Colours go in at one end. Each LED keeps the first one it hears and passes the rest along.' },
+      { at: [0, -2, 0], title: 'Three pins', text: 'Ground, data in, and 5 V. One data pin drives the whole strip.' },
+    ],
+    pixels: show,
+    demo: {
+      label: 'Colour', start: 0.55, read: v => `hue ${Math.round(v * 360)}°`,
+      apply: v => show(Array.from({ length: 8 }, (_, i) => `hsl(${Math.round(v * 360 + i * 12) % 360}, 100%, 55%)`)),
+    },
+  };
+}
+
 function ne555(name = 'NE555', sub = 'TIMER', custom = false): Model {
   const g = new THREE.Group();
   const W = 9.8, H = 3.4, D = 6.4;
@@ -1049,6 +1085,6 @@ function ne555(name = 'NE555', sub = 'TIMER', custom = false): Model {
 }
 
 export const MODELS: Record<PartType, () => Model> = {
-  led, rgb_led: rgbLed, resistor, button, potentiometer, ldr, buzzer, servo, ultrasonic, dht11, lcd, relay, battery, breadboard, uno, esp32,
+  led, rgb_led: rgbLed, neopixel, resistor, button, potentiometer, ldr, buzzer, servo, ultrasonic, dht11, lcd, relay, battery, breadboard, uno, esp32,
   capacitor, diode, npn, motor, seg7, switch: slideSwitch, multimeter, scope, ne555: () => ne555(), custom: () => ne555('CUSTOM', 'XAVIERLABS', true),
 };

@@ -44,6 +44,29 @@ function RgbLed({ live }: { live?: Live }) {
   );
 }
 
+/** A NeoPixel stick: eight WS2812 packages on a dark board, on three header pins. */
+function NeoPixel({ live }: { live?: Live }) {
+  const px = live?.pixels;
+  return (
+    <>
+      <path d="M0 0V-6M12 0V-6M24 0V-6" stroke={METAL} strokeWidth={2} strokeLinecap="round" />
+      <rect x={-6} y={-30} width={186} height={24} rx={3} fill="#15171b" stroke="#2b2f36" strokeWidth={0.8} />
+      <path d="M-2 -10H176" stroke="#2a2e35" strokeWidth={0.8} />
+      {Array.from({ length: 8 }, (_, i) => {
+        const cx = 12 + i * 22, c = px?.[i] ?? null;
+        return (
+          <g key={i}>
+            {c && <circle cx={cx} cy={-18} r={17} fill={c} opacity={0.6} filter="url(#xl-glow)" />}
+            <rect x={cx - 8} y={-26} width={16} height={16} rx={2} fill="#f3f2ec" stroke="#c9c8c0" strokeWidth={0.6} />
+            <circle cx={cx} cy={-18} r={5.6} fill={c ?? '#e3e2db'} stroke={c ? 'none' : '#cfcec6'} strokeWidth={0.6} />
+            {c && <circle cx={cx} cy={-18} r={2.3} fill="#fff" opacity={0.8} />}
+          </g>
+        );
+      })}
+    </>
+  );
+}
+
 function Resistor({ part }: { part: Part }) {
   const bands = resistorBands(+part.props.ohms || 220);
   return (
@@ -704,6 +727,7 @@ export const PartArt = memo(function PartArt({ part, live, running = false }: { 
   switch (part.type) {
     case 'led': return <Led part={part} live={live} />;
     case 'rgb_led': return <RgbLed live={live} />;
+    case 'neopixel': return <NeoPixel live={live} />;
     case 'resistor': return <Resistor part={part} />;
     case 'button': return <Button part={part} />;
     case 'potentiometer': return <Pot part={part} />;

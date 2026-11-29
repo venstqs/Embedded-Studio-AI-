@@ -76,7 +76,7 @@ export default function Bench3D(props: Props) {
     try { renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); } catch { setFailed(true); return; }
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.95;
     host.appendChild(renderer.domElement);
@@ -362,6 +362,7 @@ export default function Bench3D(props: Props) {
           case 'potentiometer': d?.apply(+p.props.pos); break;
           case 'switch': d?.apply(p.props.pos ? 1 : 0); break;
           case 'servo': d?.apply((L?.angle ?? 90) / 180); break;
+          case 'neopixel': pl.model.pixels?.(L?.pixels); break;
           case 'motor': d?.apply(Math.min(1, Math.abs(L?.rps ?? 0) / 14)); break;
           case 'lcd': d?.apply(running && L?.backlight !== false && L?.lcd ? 1 : 0); break;
           case 'multimeter': d?.apply(p.props.mode === 'A' ? 0.5 : p.props.mode === 'Ω' ? 1 : 0); break;

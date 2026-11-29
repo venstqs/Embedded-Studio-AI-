@@ -1,123 +1,58 @@
 <div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/venstqs/Embedded-Studio-AI-/main/public/favicon.svg">
-    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/venstqs/Embedded-Studio-AI-/main/public/logo-black.svg">
-    <img alt="XavierLabs Logo" src="https://raw.githubusercontent.com/venstqs/Embedded-Studio-AI-/main/public/favicon.svg" width="80" height="80">
-  </picture>
-  <h1 align="center">XavierLabs IDE</h1>
-  
-  <p align="center">
-    <strong>A next-generation web-based embedded systems IDE for STE (Science, Technology & Engineering) students.</strong>
-    <br />
-    Learn electronics and firmware programming without expensive physical hardware.
-  </p>
-
-  <p align="center">
-    <a href="https://venstqs.github.io/Embedded-Studio-AI-/"><strong>Explore the Live App »</strong></a>
-    <br />
-    <br />
-    <a href="https://github.com/venstqs/Embedded-Studio-AI-/actions/workflows/deploy.yml"><img src="https://github.com/venstqs/Embedded-Studio-AI-/actions/workflows/deploy.yml/badge.svg" alt="Deploy Status" /></a>
-    <a href="https://reactjs.org/"><img src="https://img.shields.io/badge/React-19-blue.svg?logo=react" alt="React 19" /></a>
-    <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-Ready-blue.svg?logo=typescript" alt="TypeScript" /></a>
-    <a href="https://vitejs.dev/"><img src="https://img.shields.io/badge/Vite-Powered-purple.svg?logo=vite" alt="Vite" /></a>
-  </p>
+  <img src="public/favicon.svg" width="72" height="72" alt="XavierLabs logo">
+  <h1>XavierLabs IDE</h1>
+  <p>An electronics lab in your browser. Build a circuit on a breadboard, write Arduino code and watch it run.</p>
+  <p><a href="https://venstqs.github.io/Embedded-Studio-AI-/"><strong>Open the lab</strong></a></p>
 </div>
 
-<hr />
+![An Arduino and a breadboard with a lit rainbow LED strip, in the XavierLabs IDE 3D view](public/og.png)
 
-## What is XavierLabs IDE?
+## What you can do
 
-XavierLabs IDE is a beautifully designed, purely client-side browser application that simulates **Arduino** and **ESP32** development environments. Modeled with a **SpaceX-inspired dark aesthetic**, it feels extremely premium, fast, and lightweight.
+- **Build** on a breadboard with an Arduino Uno or an ESP32 and 25 parts, from LEDs and resistors to a 555 timer, a servo, an LCD and a NeoPixel strip.
+- **Code** in Arduino C++ with autocomplete and live error checks. The pin check tells you when the code and the wiring disagree.
+- **Run** it. The simulator works out real voltages and currents, so an LED glows by its current and the circuit warns you before a part would burn out.
+- **Measure** with a multimeter, an oscilloscope, voltage probes and a logic analyzer.
+- **Debug** with breakpoints and stepping, and see the call stack and every variable and pin while the sketch runs.
+- **See it three ways:** on the breadboard, as a schematic, and as a 3D model of the build.
+- **Learn** from 18 starter circuits, 7 challenges, a fault-hunting game and a 3D explorer for every part. Calculators cover LED resistors, voltage dividers, the 555 timer and Ohm's law.
+- **Share and export** share links, lesson links, project files, PNG and SVG drawings, a SPICE netlist, a parts list and a PCB layout as Gerber files.
 
-It empowers students to:
-- **Write firmware** in a VS Code-inspired code editor with syntax highlighting.
-- **Design circuits** on an interactive, drag-and-drop 2D canvas with photorealistic SVG components.
-- **Simulate behavior** including LED glowing (with real PWM support), button presses, potentiometer readings, and DHT11 sensor data.
-- **Analyze power consumption** dynamically based on live simulation state and PWM duty cycles.
-- **Debug & Learn** using an integrated **AI Copilot** powered by Google Gemini, capable of detecting wiring mismatches and offering step-by-step guidance.
-- **Load Starter Kits** with 1-click Circuit Templates like "Blink," "PWM Dimmer," and "DHT11 Sensor."
+Everything runs in the browser. There is no account and no server: your projects are saved in your browser.
 
-Everything runs **100% in your browser**—no backend, no downloads, no physical hardware required.
+## Parts
 
----
+| Group | Parts |
+|---|---|
+| Boards | Arduino Uno, ESP32 DevKit, breadboard, 9 V battery |
+| Basics | LED, resistor, capacitor, diode, NPN transistor |
+| Chips | 555 timer, custom chip |
+| Inputs | Push button, slide switch, potentiometer |
+| Outputs | RGB LED, NeoPixel strip, 7-segment display, piezo buzzer, DC motor, servo motor, LCD 16×2, relay module |
+| Sensors | Light sensor, distance sensor, DHT11 |
+| Instruments | Multimeter, oscilloscope |
 
-## Key Features
+## Tutor (optional)
 
-- **Advanced UI/UX**: Premium dark mode design, neon glows, glassmorphism, micro-animations, and a highly polished Workspace Explorer with inline file renaming.
-- **Dynamic Simulation Engine**: The IDE performs static analysis on your code and simulates real pin voltages. LEDs glow based on calculated duty cycles!
-- **AI Copilot Integration**: Ask questions, and the IDE feeds your exact wiring diagram and codebase directly into Google Gemini for highly contextual help.
-- **Power Analyzer**: See real-time current draw estimates (mA), USB limits, and battery life forecasts that respond dynamically to your running simulation.
-- **Circuit Templates**: Beautiful template cards allow you to instantly load predefined hardware setups and starter code.
-- **Zero-Backend Architecture**: State is persisted seamlessly to `localStorage`. Projects survive a browser refresh.
+The Tutor tab answers questions about your circuit and your code. It uses your own Google Gemini or Groq API key, which stays in your browser.
 
----
-
-## Supported Hardware
-
-### Microcontrollers
-- **Arduino Uno R3** (ATmega328P)
-- **ESP32 DevKit v1** (ESP-WROOM-32)
-
-### Components
-- **Red / Green LEDs**
-- **220 Ohm Resistor**
-- **Push Button**
-- **10k Ohm Potentiometer**
-- **DHT11 Temperature & Humidity Sensor**
-- **Half-size Breadboard**
-
----
-
-## Getting Started Locally
-
-To run the project on your own machine:
+## Run it locally
 
 ```bash
-# 1. Clone the repository
 git clone https://github.com/venstqs/Embedded-Studio-AI-.git
 cd Embedded-Studio-AI-
-
-# 2. Install dependencies
 npm install
-
-# 3. Start development server
 npm run dev
 ```
 
-Open [http://localhost:5173](http://localhost:5173) in your browser.
+Then open http://localhost:5173/Embedded-Studio-AI-/.
+
+`npm run build` type-checks and builds the site into `dist/`. Pushing to `main` deploys it to GitHub Pages through `.github/workflows/deploy.yml`.
+
+## Built with
+
+React 19, TypeScript, Vite, Tailwind CSS and three.js.
 
 ---
 
-## Configuration (Optional)
-
-The AI Copilot works out-of-the-box using a built-in mock response engine. To unlock **full AI capabilities**, simply grab a free Google Gemini API key and paste it into the **Settings** panel (gear icon in the top-right of the IDE).
-
----
-
-## Deployment (GitHub Pages)
-
-This repository is equipped with a ready-to-use GitHub Actions workflow (`.github/workflows/deploy.yml`).
-
-1. Push your code to the `main` branch.
-2. Ensure **GitHub Pages** is enabled in your repository settings and set to source from **GitHub Actions**.
-3. Your site will automatically build and deploy!
-
----
-
-## Tech Stack
-
-| Layer | Technology |
-|-------|------------|
-| **Framework** | React 19 + TypeScript |
-| **Build Tool** | Vite 8 |
-| **Styling** | Vanilla CSS (Custom Design System) |
-| **AI Engine** | Google Gemini 1.5 Flash API |
-| **Icons** | Lucide React |
-
----
-
-<div align="center">
-  <i>Built for STE students everywhere. Design inspired by the future.</i>
-  <br>
-  <b>XavierLabs 2026</b>
-</div>
+Made by Adrian Xavier Moral · [XavierLabs](https://github.com/venstqs)

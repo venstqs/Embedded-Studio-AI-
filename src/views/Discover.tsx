@@ -33,7 +33,7 @@ function Stage({ type, active, onActive, demoValue, spin, dark }: { type: PartTy
     try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); } catch { setFailed(true); return; }
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.92;
     el.appendChild(renderer.domElement);
@@ -212,15 +212,18 @@ export default function Discover({ type, onPick, onOpenStarter, dark }: Props) {
         </div>
       </nav>
 
-      <section className="relative min-h-[340px] flex-1 bg-canvas lg:min-h-0" aria-label={`3D model of ${spec.name}`}
+      {/* On a phone the name, the model and the controls stack; on a wide screen the name and controls float over the model. */}
+      <section className="relative flex shrink-0 flex-col bg-canvas lg:min-h-0 lg:flex-1 lg:shrink" aria-label={`3D model of ${spec.name}`}
         style={{ backgroundImage: 'radial-gradient(ellipse at 50% 40%, var(--surface-2), transparent 70%)' }}>
-        <Stage key={type} type={type} active={active} onActive={setActive} demoValue={value} spin={spin && active === null} dark={dark} />
-        <div className="pointer-events-none absolute top-5 right-6 left-6">
+        <div className="px-5 pt-4 lg:pointer-events-none lg:absolute lg:top-5 lg:right-6 lg:left-6 lg:z-10 lg:p-0">
           <p className="eyebrow">{spec.group}</p>
           <h1 className="mt-1 text-[28px] leading-tight tracking-[-0.025em]">{spec.name}</h1>
           <p className="mt-1 max-w-md text-fg-2">{spec.blurb}</p>
         </div>
-        <div className="absolute right-4 bottom-4 left-4 flex flex-wrap items-end gap-3">
+        <div className="h-[330px] sm:h-[400px] lg:h-auto lg:min-h-0 lg:flex-1">
+          <Stage key={type} type={type} active={active} onActive={setActive} demoValue={value} spin={spin && active === null} dark={dark} />
+        </div>
+        <div className="flex flex-wrap items-end gap-3 px-4 pb-4 lg:absolute lg:right-4 lg:bottom-4 lg:left-4 lg:z-10 lg:p-0">
           {demo && (
             <label className="popover block w-72 max-w-full p-3">
               <span className="flex items-baseline justify-between gap-2"><span className="label">{demo.label}</span><span className="font-mono text-[11.5px] text-fg tabular-nums">{demo.read(value)}</span></span>

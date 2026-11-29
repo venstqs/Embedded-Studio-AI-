@@ -3,7 +3,7 @@ export type PartType =
   | 'led' | 'rgb_led' | 'resistor' | 'button' | 'potentiometer' | 'ldr'
   | 'buzzer' | 'servo' | 'ultrasonic' | 'dht11' | 'lcd' | 'relay'
   | 'capacitor' | 'diode' | 'npn' | 'motor' | 'seg7' | 'switch'
-  | 'multimeter' | 'scope' | 'ne555' | 'custom';
+  | 'multimeter' | 'scope' | 'ne555' | 'custom' | 'neopixel';
 
 export type Rot = 0 | 90 | 180 | 270;
 
@@ -104,6 +104,8 @@ export interface Live {
   volts?: number;
   /** Motor speed in turns per second; negative turns the other way. */
   rps?: number;
+  /** NeoPixel colours, one per LED, as CSS colours (null while that LED is dark). */
+  pixels?: (string | null)[];
   /** 7-segment brightness per segment, a b c d e f g dp. */
   segs?: number[];
   /** Multimeter display. */

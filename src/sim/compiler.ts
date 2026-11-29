@@ -20,7 +20,7 @@ interface Var { js: string; t: Ty; sz: number }
 interface Fn { ret: Ty; params: { name: string; t: Ty; sz: number }[] }
 
 const PUNCT = ['<<=', '>>=', '++', '--', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '==', '!=', '<=', '>=', '&&', '||', '<<', '>>', '->', '::'];
-const CLASSES = ['Servo', 'LiquidCrystal_I2C', 'DHT'];
+const CLASSES = ['Servo', 'LiquidCrystal_I2C', 'DHT', 'Adafruit_NeoPixel'];
 const INT_WORDS: Record<string, number> = {
   int: 2, long: 4, short: 2, unsigned: 2, signed: 2, word: 2, size_t: 2,
   uint16_t: 2, int16_t: 2, uint32_t: 4, int32_t: 4, int8_t: 1, uint64_t: 8, int64_t: 8,
@@ -36,6 +36,7 @@ const CONSTANTS: Record<string, [string, Ty]> = {
   DEC: ['10', 'int'], HEX: ['16', 'int'], OCT: ['8', 'int'], BIN: ['2', 'int'],
   A0: ['rt.A(0)', 'int'], A1: ['rt.A(1)', 'int'], A2: ['rt.A(2)', 'int'], A3: ['rt.A(3)', 'int'], A4: ['rt.A(4)', 'int'], A5: ['rt.A(5)', 'int'],
   LED_BUILTIN: ['rt.LED', 'int'], MSBFIRST: ['1', 'int'], LSBFIRST: ['0', 'int'],
+  NEO_GRB: ['82', 'int'], NEO_RGB: ['6', 'int'], NEO_GRBW: ['210', 'int'], NEO_RGBW: ['27', 'int'], NEO_KHZ800: ['0', 'int'], NEO_KHZ400: ['256', 'int'],
 };
 
 const isInt = (t: Ty) => t === 'int' || t === 'byte' || t === 'char' || t === 'bool';
@@ -89,6 +90,10 @@ const METHODS: Record<string, Record<string, Ty>> = {
     blink: 'void', noBlink: 'void', write: 'void',
   },
   DHT: { begin: 'void', readTemperature: 'float', readHumidity: 'float' },
+  Adafruit_NeoPixel: {
+    begin: 'void', show: 'void', clear: 'void', setPixelColor: 'void', fill: 'void', setBrightness: 'void', getBrightness: 'int',
+    numPixels: 'int', getPixelColor: 'int', Color: 'int', ColorHSV: 'int', gamma32: 'int',
+  },
 };
 
 const UNSUPPORTED: Record<string, string> = {
@@ -186,6 +191,8 @@ class Parser {
   private toks: Tok[];
   private i = 0;
   private scopes: Map<string, Var>[] = [new Map()];
+  /** The line each global variable is declared on. */
+  private declLines = new Map<string, number>();
   private funcs = new Map<string, Fn>();
   private hoisted: string[] = [];
   private curFn: { name: string; ret: Ty } | null = null;
@@ -300,7 +307,7 @@ class Parser {
     // Global variables the debugger can watch while the sketch runs (objects like Servo are left out).
     const watch = [...this.scopes[0].entries()]
       .filter(([, v]) => !METHODS[v.t.replace(/\[\]/g, '')])
-      .map(([name, v]) => `[${JSON.stringify(name)},${JSON.stringify(v.t)},()=>${v.js}]`);
+      .map(([name, v]) => `[${JSON.stringify(name)},${JSON.stringify(v.t)},()=>${v.js},${this.declLines.get(name) ?? 0}]`);
     return `"use strict";\n${this.hoisted.join('\n')}\n${out.join('\n')}\nreturn { setup: $setup, loop: $loop, vars: [${watch.join(',')}] };`;
   }
 
@@ -371,7 +378,7 @@ class Parser {
       const body = this.block(false);
       this.curFn = null;
       this.scopes.pop();
-      return `function* $${name}(${params.map(p => `$${p.name}`).join(',')}){if(rt.tick())yield;${body}}`;
+      return `function* $${name}(${params.map(p => `$${p.name}`).join(',')}){rt.cs.push(${JSON.stringify(name)});try{if(rt.tick())yield;${body}}finally{rt.cs.pop()}}`;
     }
     return this.declaration(ty, 'let');
   }
@@ -418,6 +425,7 @@ class Parser {
         this.hoisted.push(`let ${js}=${init};`);
       } else {
         const v = this.defineVar(name, t, ty.sz, line);
+        if (this.scopes.length === 1) this.declLines.set(name, line);
         parts.push(`${v.js}=${init}`);
       }
     } while (this.eat(','));
@@ -815,8 +823,8 @@ class Parser {
 export interface Sketch {
   setup: () => Generator<void, void, void>;
   loop: () => Generator<void, void, void>;
-  /** Global variables: name, type, and a getter for the current value. */
-  vars: [string, string, () => unknown][];
+  /** Global variables: name, type, a getter for the current value, and the line it is declared on. */
+  vars: [string, string, () => unknown, number][];
 }
 
 /** Compiles a sketch. Throws CompileError with a line number when the code is wrong. */

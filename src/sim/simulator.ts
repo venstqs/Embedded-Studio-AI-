@@ -25,7 +25,9 @@ export interface Frame {
 export interface DebugInfo {
   paused: number | null;
   line: number;
-  vars: { name: string; type: string; value: string }[];
+  vars: { name: string; type: string; value: string; line: number }[];
+  /** Where the sketch is: loop, then the function loop called, and so on. */
+  stack: string[];
   pins: { pin: string; mode: 'INPUT' | 'OUTPUT' | 'INPUT_PULLUP'; level: 0 | 1; pwm: number | null; volts: number; extra: string | null }[];
 }
 
@@ -143,10 +145,10 @@ export class Simulator {
   debug(): DebugInfo | null {
     const rt = this.rt, info = this.circuit.info, board = this.circuit.board;
     if (!rt || !info || !board) return null;
-    const vars = (this.sketch?.vars ?? []).map(([name, type, get]) => {
+    const vars = (this.sketch?.vars ?? []).map(([name, type, get, line]) => {
       let value: string;
       try { value = show(get(), type); } catch { value = '—'; }
-      return { name, type, value };
+      return { name, type, value, line };
     });
     const MODES = ['INPUT', 'OUTPUT', 'INPUT_PULLUP'] as const;
     const pins = [...rt.pins].sort((a, b) => a[0] - b[0]).map(([n, p]) => {
@@ -158,7 +160,7 @@ export class Simulator {
         extra: tone ? `tone ${Math.round(tone.hz)} Hz` : servo !== undefined ? `servo ${Math.round(servo)}°` : null,
       };
     });
-    return { paused: rt.paused, line: rt.line, vars, pins };
+    return { paused: rt.paused, line: rt.line, vars, pins, stack: [...rt.cs] };
   }
 
   voltageAt(r: string) { return this.circuit.voltageAt(r); }

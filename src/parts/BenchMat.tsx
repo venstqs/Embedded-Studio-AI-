@@ -153,16 +153,17 @@ export default memo(function BenchMat({ x0, y0, x1, y1 }: MatRect) {
       <clipPath id="xl-mat-clip"><rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} rx={28} /></clipPath>
       <path d={grid} style={{ stroke: 'var(--mat-line)' }} strokeWidth={1} vectorEffect="non-scaling-stroke" clipPath="url(#xl-mat-clip)" />
       <Rulers x0={x0} y0={y0} x1={x1} y1={y1} />
-      <g transform={`translate(${x0 + 48} ${y0 + 60})`}>
-        <text style={{ ...font(15, 700), ...INK, letterSpacing: '-0.01em' }}>XavierLabs</text>
-        <text y={16} style={{ ...font(9.5), ...INK2 }}>Anti-static work mat. Grid squares are 12.7 mm, five breadboard holes.</text>
-      </g>
       <g transform={`translate(${x0 + 60} ${refY})`}>
         <ColourCode />
         <g transform="translate(470 0)"><OhmsLaw /></g>
         <g transform="translate(790 0)"><Symbols /></g>
         <g transform="translate(1400 0)"><BreadboardKey /></g>
       </g>
+      {/* The maker's print runs along the bottom edge, under the charts, like on a real mat. */}
+      <text x={x0 + 60} y={y1 - 30}>
+        <tspan style={{ ...font(13, 700), ...INK, letterSpacing: '-0.01em' }}>XavierLabs</tspan>
+        <tspan dx={12} style={{ ...font(9.5), ...INK2 }}>Anti-static work mat. Grid squares are 12.7 mm, five breadboard holes.</tspan>
+      </text>
     </g>
   );
 });

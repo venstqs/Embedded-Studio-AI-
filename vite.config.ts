@@ -15,4 +15,6 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   base: '/Embedded-Studio-AI-/',
   define: { __BUILD__: JSON.stringify(build()) },
+  // three.js and the 3D models are one ~630 kB chunk, loaded only when a 3D view opens.
+  build: { chunkSizeWarningLimit: 700 },
 })

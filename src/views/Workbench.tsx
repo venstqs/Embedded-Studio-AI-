@@ -4,8 +4,9 @@ import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical,
   AlignVerticalDistributeCenter, ArrowRight, Box, BoxSelect, Camera, ChevronDown, ChevronRight, CircleAlert, CircleCheck, ClipboardPaste, Copy, Download, FileCode,
   Grid2x2, Hand, Image as ImageIcon, Info, Keyboard, Lightbulb, Map as MapIcon, Maximize2, Minus, MousePointer2, MousePointerClick, Plus, Redo2, Rotate3d, RotateCw,
-  Bug, CircuitBoard, Crosshair, Eye, GraduationCap, ListTree, Lock, LockOpen, Ruler, Shapes, Scissors, Search, ShieldCheck, Tag, Terminal, Trash2, TriangleAlert, Undo2, X, Zap,
+  Bug, Calculator as CalculatorIcon, CircuitBoard, Code as CodeIcon, Crosshair, Eye, GraduationCap, ListTree, Lock, LockOpen, Ruler, Shapes, Scissors, Search, ShieldCheck, Tag, Terminal, Trash2, TriangleAlert, Undo2, X, Zap,
 } from 'lucide-react';
+import type { CodeIssue } from '../sim/pincheck';
 import type { Live, Note, Part, PartType, Project, Rot, Wire } from '../types';
 import { BOARDS, CAPACITORS, LED_COLORS, P, PARTS, PART_ORDER, designators, formatFarads, formatOhms, isBoard, makePart, MM_PER_UNIT, newId, parseSI, partBounds, partValue, pinPos, pivot, ref, wireGeom } from '../parts/catalog';
 import { PartArt, PartThumb, WireArt } from '../parts/PartArt';
@@ -22,6 +23,7 @@ import type { ProbeRecorder } from '../sim/probes';
 const Bench3D = lazy(() => import('./Bench3D'));
 const Schematic = lazy(() => import('./Schematic'));
 const PcbDialog = lazy(() => import('./PcbDialog'));
+const Calculator = lazy(() => import('./Calculator'));
 import ChipEditor from './ChipEditor';
 import { FAULT_LABEL } from '../sim/faults';
 
@@ -72,6 +74,11 @@ interface Props {
   debugOpen: number;
   /** The sketch line the debugger is paused on. */
   pausedLine: number | null;
+  /** The sketch checked against the wiring, and how to show a line of the sketch. */
+  codeIssues: CodeIssue[];
+  onCodeLine: (line: number) => void;
+  /** A counter that opens the calculators when it changes. */
+  calcOpen: number;
 }
 
 interface View { x: number; y: number; k: number }
@@ -130,7 +137,7 @@ type Drag =
   | null;
 
 export default function Workbench(props: Props) {
-  const { project, update, running, seconds, live, flow, notes, voltageAt, onLearn, fitKey, canUndo, canRedo, onUndo, onRedo, onToast, onShortcuts, addRequest, guide, onOpenGuide, dark, serialTab, serialCount, recorder, simNow, onClearProbes, timeline, replaying, replayT, debugTab, debugCount, debugOpen, pausedLine } = props;
+  const { project, update, running, seconds, live, flow, notes, voltageAt, onLearn, fitKey, canUndo, canRedo, onUndo, onRedo, onToast, onShortcuts, addRequest, guide, onOpenGuide, dark, serialTab, serialCount, recorder, simNow, onClearProbes, timeline, replaying, replayT, debugTab, debugCount, debugOpen, pausedLine, codeIssues, onCodeLine, calcOpen } = props;
   const { parts, wires } = project;
   const wrap = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -163,6 +170,8 @@ export default function Workbench(props: Props) {
   const [space, setSpace] = useState(false);
   const [mode, setMode] = useState<'2d' | '3d' | 'sch'>(() => { try { const m = localStorage.getItem(MODE_PREF); return m === '3d' || m === 'sch' ? m : '2d'; } catch { return '2d'; } });
   const [pcbOpen, setPcbOpen] = useState(false);
+  const [calc, setCalc] = useState(false);
+  useEffect(() => { if (calcOpen) setCalc(true); }, [calcOpen]);
   const [guessing, setGuessing] = useState(false);
   const [hunt, setHunt] = useState<{ guesses: number; result: 'right' | 'revealed' | null }>({ guesses: 0, result: null });
   const [lessonOpen, setLessonOpen] = useState(true);
@@ -205,10 +214,11 @@ export default function Workbench(props: Props) {
   const issues = useMemo(() => checkCircuit(checked), [checked]);
   const issueParts = useMemo(() => {
     const m = new Map<string, Issue['level']>();
-    for (const i of issues) for (const id of i.parts) if (!m.has(id) || i.level === 'error') m.set(id, i.level);
+    for (const i of [...issues, ...codeIssues.filter(c => c.level !== 'info')]) for (const id of i.parts) if (!m.has(id) || i.level === 'error') m.set(id, i.level);
     return m;
-  }, [issues]);
-  const issueCount = issues.filter(i => i.level !== 'info').length;
+  }, [issues, codeIssues]);
+  const issueCount = issues.filter(i => i.level !== 'info').length + codeIssues.filter(i => i.level !== 'info').length;
+  const anyError = issues.some(i => i.level === 'error') || codeIssues.some(i => i.level === 'error');
 
   const toWorldPt = useCallback((cx: number, cy: number) => {
     const r = wrap.current!.getBoundingClientRect();
@@ -871,7 +881,13 @@ export default function Workbench(props: Props) {
       <ul>{running && notes.map((n, i) => problemRow(`n${i}`, 'run', 'Simulation', n.text, [n.partId], () => { const pt = parts.find(x => x.id === n.partId); if (pt) { selectParts([pt.id]); centerOnPart(pt); } }))}</ul>
       {issues.length > 0 && <p className="sticky top-0 border-b border-line bg-surface px-3 py-1 text-[11px] font-semibold text-fg-3">Circuit check</p>}
       <ul>{issues.map((i, n) => problemRow(`i${n}`, i.level, i.title, i.text, i.parts, () => focusIssue(i)))}</ul>
-      {!issues.length && !(running && notes.length) && (
+      {codeIssues.length > 0 && <p className="sticky top-0 flex items-center gap-1.5 border-b border-line bg-surface px-3 py-1 text-[11px] font-semibold text-fg-3"><CodeIcon size={11} aria-hidden="true" />Code and wiring</p>}
+      <ul>{codeIssues.map((i, n) => problemRow(`c${n}`, i.level, i.title, i.text, i.parts, () => {
+        const pt = parts.find(x => x.id === i.parts[0]);
+        if (pt) { selectParts(i.parts); centerOnPart(pt); }
+        if (i.line) onCodeLine(i.line);
+      }))}</ul>
+      {!issues.length && !codeIssues.length && !(running && notes.length) && (
         <p className="flex items-center gap-2 px-3 py-4 text-[12.5px] text-fg-2"><CircleCheck size={15} className="text-ok" />No shorts, loose legs or backwards parts found. The circuit is checked as you build.</p>
       )}
     </div>
@@ -879,7 +895,7 @@ export default function Workbench(props: Props) {
   const dockTabs: DockTabDef[] = [
     { id: 'serial', label: 'Serial monitor', icon: <Terminal size={13} />, badge: <Count n={serialCount} />, content: serialTab },
     { id: 'probes', label: 'Probes', icon: <Crosshair size={13} />, badge: <Count n={probes.length} />, content: <ProbesPanel probes={probeRows} recorder={recorder} now={simNow} running={running} onRemove={removeProbe} onClear={onClearProbes} onFocus={focusProbe} /> },
-    { id: 'problems', label: 'Problems', icon: <TriangleAlert size={13} />, badge: <Count n={problemCount} tone={issues.some(i => i.level === 'error') ? 'bad' : 'warn'} />, content: problemsView },
+    { id: 'problems', label: 'Problems', icon: <TriangleAlert size={13} />, badge: <Count n={problemCount} tone={anyError ? 'bad' : 'warn'} />, content: problemsView },
     { id: 'debug', label: 'Debug', icon: <Bug size={13} />, badge: <Count n={debugCount} />, content: debugTab },
   ];
 
@@ -1015,6 +1031,17 @@ export default function Workbench(props: Props) {
       {/* ---------- Canvas column ---------- */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {pcbOpen && <Suspense fallback={null}><PcbDialog project={project} onClose={() => setPcbOpen(false)} onToast={onToast} /></Suspense>}
+        {calc && (
+          <Suspense fallback={null}>
+            <Calculator onClose={() => setCalc(false)} part={selPart ?? null} refName={selPart ? refs.get(selPart.id) ?? PARTS[selPart.type].name : null}
+              vcc={board ? BOARDS[board.type as 'uno' | 'esp32'].vcc : 5} running={running}
+              onApply={props => {
+                if (!selPart) return;
+                update(p => ({ ...p, parts: p.parts.map(x => (x.id === selPart.id ? { ...x, props: { ...x.props, ...props } } : x)) }));
+                onToast(`Set ${refs.get(selPart.id) ?? PARTS[selPart.type].name} to ${props.ohms !== undefined ? formatOhms(props.ohms) : formatFarads(props.uf)}`);
+              }} />
+          </Suspense>
+        )}
         {/* Toolbar */}
         <div className="no-scrollbar flex h-10 shrink-0 items-center gap-1 overflow-x-auto overflow-y-hidden border-b border-line bg-surface px-2 [&>*]:shrink-0" role="toolbar" aria-label="Edit">
           <div className="seg mr-1" role="radiogroup" aria-label="View">
@@ -1039,8 +1066,9 @@ export default function Workbench(props: Props) {
           <button className="btn btn-ghost btn-sm btn-icon" onClick={removeSel} disabled={!sel || running} aria-label="Delete" data-tip="Delete  Del"><Trash2 size={15} /></button>
           {(selPart || selWire || multi) && <span className="chip ml-1.5 hidden whitespace-nowrap 2xl:inline-flex">{multi ? `${selIds.length} parts` : selPart ? (refs.get(selPart.id) ?? PARTS[selPart.type].name) : 'Wire'}</span>}
           <span className="flex-1" />
-          <button className="btn btn-ghost btn-sm" onClick={() => (checkOn ? setDock({ ...dock, open: false }) : openDock('problems'))} aria-pressed={checkOn} data-tip="Check the circuit for mistakes">
-            {issueCount ? <TriangleAlert size={14} className={issues.some(i => i.level === 'error') ? 'text-bad' : 'text-warn'} aria-hidden="true" /> : <ShieldCheck size={14} className="text-ok" aria-hidden="true" />}
+          <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setCalc(true)} aria-label="Calculators" data-tip="Calculators: LED resistor, divider, 555, Ohm's law"><CalculatorIcon size={15} /></button>
+          <button className="btn btn-ghost btn-sm" onClick={() => (checkOn ? setDock({ ...dock, open: false }) : openDock('problems'))} aria-pressed={checkOn} data-tip="Check the circuit and the code for mistakes">
+            {issueCount ? <TriangleAlert size={14} className={anyError ? 'text-bad' : 'text-warn'} aria-hidden="true" /> : <ShieldCheck size={14} className="text-ok" aria-hidden="true" />}
             <span className="hidden 2xl:inline">Check</span>
             {issueCount > 0 && <span className="font-mono text-[11px] tabular-nums">{issueCount}</span>}
           </button>
@@ -1427,7 +1455,7 @@ export default function Workbench(props: Props) {
           )}
 
           {/* Minimap */}
-          {mode === '2d' && showMap && parts.length > 0 && (
+          {mode === '2d' && showMap && parts.length > 0 && size.w >= 560 && size.h >= 440 && (
             <div className="popover absolute right-3 bottom-3 z-10 hidden overflow-hidden p-0 md:block" data-noexport="">
               <svg width={MAP_W} height={MAP_H} className="block cursor-pointer" aria-label="Minimap"
                 onPointerDown={e => { (e.currentTarget as Element).setPointerCapture(e.pointerId); mapTo(e); }}
@@ -1499,29 +1527,32 @@ export default function Workbench(props: Props) {
         <Dock state={dock} setState={setDock} tabs={dockTabs} />
 
         {/* Status bar */}
-        <div className="flex h-7 shrink-0 items-center gap-3 border-t border-line bg-surface px-3 text-[11.5px] text-fg-2">
+        {/* Sized by its own width (it shares the row with the side panels), so nothing spills into the code panel. */}
+        <div className="@container h-7 shrink-0 overflow-hidden border-t border-line bg-surface text-[11.5px] text-fg-2">
+        <div className="flex h-full items-center gap-3 px-3">
           <span className="flex shrink-0 items-center gap-1.5 font-medium text-fg">
             <span className={`h-1.5 w-1.5 rounded-full ${running && pausedLine !== null && !replaying ? 'bg-warn' : running ? 'pulse-dot bg-ok' : 'bg-fg-3'}`} aria-hidden="true" />
             {replaying ? <>Replay <span className="font-mono text-fg-2 tabular-nums">{seconds.toFixed(1)} s</span></>
               : running && pausedLine !== null ? <>Paused at line {pausedLine} <span className="font-mono text-fg-2 tabular-nums">{seconds.toFixed(1)} s</span></>
               : running ? <>Running <span className="font-mono text-fg-2 tabular-nums">{seconds.toFixed(1)} s</span></> : 'Ready'}
           </span>
-          <span className="hidden shrink-0 sm:inline">{board ? PARTS[board.type].name : 'No board'}{board ? ` · ${BOARDS[board.type as 'uno' | 'esp32'].vcc} V logic` : ''}</span>
+          <span className="hidden shrink-0 @min-[430px]:inline">{board ? PARTS[board.type].name : 'No board'}{board ? ` · ${BOARDS[board.type as 'uno' | 'esp32'].vcc} V logic` : ''}</span>
           {problemCount > 0 && (
             <button className="flex shrink-0 items-center gap-1 font-medium text-warn" onClick={() => openDock('problems')} data-tip="Problems" data-tip-pos="top">
               <TriangleAlert size={12} aria-hidden="true" />{problemCount}
             </button>
           )}
           {tool !== 'select' && mode === '2d' && <span className="chip h-5 shrink-0 text-[10.5px] capitalize">{tool} tool</span>}
-          <span className="hidden min-w-0 flex-1 truncate text-fg-3 md:inline">{hint}</span>
-          <span className="flex-1 md:hidden" />
-          {mode === '2d' && <span ref={coordRef} className="hidden w-[150px] shrink-0 font-mono text-[11px] text-fg-3 tabular-nums lg:inline" />}
-          <span className="hidden shrink-0 tabular-nums sm:inline">{parts.length} parts</span>
-          <span className="hidden shrink-0 tabular-nums sm:inline">{wires.length} wires</span>
-          {probes.length > 0 && <button className="hidden shrink-0 items-center gap-1 tabular-nums hover:text-fg sm:flex" onClick={() => openDock('probes')}><Crosshair size={11} />{probes.length}</button>}
+          <span className="hidden min-w-0 flex-1 truncate text-fg-3 @min-[640px]:inline">{hint}</span>
+          <span className="flex-1 @min-[640px]:hidden" />
+          {mode === '2d' && <span ref={coordRef} className="hidden w-[150px] shrink-0 font-mono text-[11px] text-fg-3 tabular-nums @min-[720px]:inline" />}
+          <span className="hidden shrink-0 tabular-nums @min-[520px]:inline">{parts.length} parts</span>
+          <span className="hidden shrink-0 tabular-nums @min-[520px]:inline">{wires.length} wires</span>
+          {probes.length > 0 && <button className="hidden shrink-0 items-center gap-1 tabular-nums hover:text-fg @min-[520px]:flex" onClick={() => openDock('probes')}><Crosshair size={11} />{probes.length}</button>}
           <button className="flex shrink-0 items-center gap-1 rounded px-1 hover:text-fg" onClick={onShortcuts} data-tip="Keyboard shortcuts" data-tip-pos="top">
             <Keyboard size={13} aria-hidden="true" /><span className="sr-only">Keyboard shortcuts</span>
           </button>
+        </div>
         </div>
       </div>
 

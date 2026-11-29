@@ -1,5 +1,5 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, BookOpen, Bug, Pause, Trophy, Box, Check, CircleCheck, ClipboardList, Copy, Cpu, Download, Ellipsis, FilePlus, FolderOpen, Gauge, GraduationCap, Keyboard, LayoutGrid, LoaderCircle, Moon, Palette, PanelRight, Play, Plus, Search, Settings, Share2, Square, Sun, Terminal, X } from 'lucide-react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUpRight, BookOpen, Bug, Calculator, CircleDot, Pause, Trophy, Box, Check, CircleCheck, ClipboardList, Copy, Cpu, Download, Ellipsis, FilePlus, FolderOpen, Gauge, GraduationCap, Keyboard, LayoutGrid, LoaderCircle, Moon, Palette, PanelRight, Play, Plus, Search, Settings, Share2, Square, Sun, Terminal, X } from 'lucide-react';
 import type { Live, Note, PartType, Project } from './types';
 import { PARTS, PART_ORDER, designators, isBoard, partValue } from './parts/catalog';
 import { ArtDefs } from './parts/PartArt';
@@ -7,6 +7,7 @@ import { STARTERS } from './data/projects';
 import { Simulator } from './sim/simulator';
 import type { DebugInfo } from './sim/simulator';
 import type { DebugActions } from './views/Dock';
+import { checkPins } from './sim/pincheck';
 import { CompileError, compile } from './sim/compiler';
 import { EMPTY_LOG, appendSerial } from './sim/serialLog';
 import type { SerialLog } from './sim/serialLog';
@@ -126,7 +127,7 @@ export default function App() {
   const [fitKey, setFitKey] = useState(0);
   const [discover, setDiscover] = useState<PartType>('led');
   const [panel, setPanel] = useState<DockTab | null>(() => (window.innerWidth >= 1024 ? 'code' : null));
-  const [panelW, setPanelW] = useState(() => readNumber(PANEL_W, 420));
+  const [panelW, setPanelW] = useState(() => readNumber(PANEL_W, window.innerWidth < 1280 ? 360 : 420));
   const [palette, setPalette] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
   const [bom, setBom] = useState(false);
@@ -164,6 +165,9 @@ export default function App() {
   const [paused, setPaused] = useState<number | null>(null);
   const [debugInfo, setDebugInfo] = useState<DebugInfo | null>(null);
   const [debugOpen, setDebugOpen] = useState(0);
+  /** Ask the editor to show a line (the counter makes the same line count again). */
+  const [goLine, setGoLine] = useState<{ line: number; n: number } | null>(null);
+  const [calcOpen, setCalcOpen] = useState(0);
   /** Set by Step and Continue so the next frame refreshes the debugger even if the line number repeats. */
   const debugDirty = useRef(false);
 
@@ -299,6 +303,22 @@ export default function App() {
   useEffect(() => { setBreakpoints(b => (b.some(l => l > codeLines) ? b.filter(l => l <= codeLines) : b)); }, [codeLines]);
   useEffect(() => { setBreakpoints([]); }, [currentId]);
   const toggleBreakpoint = useCallback((line: number) => setBreakpoints(b => (b.includes(line) ? b.filter(x => x !== line) : [...b, line].sort((x, y) => x - y))), []);
+  const showCodeLine = useCallback((line: number) => { setPanel('code'); setGoLine(g => ({ line, n: (g?.n ?? 0) + 1 })); }, []);
+  // The sketch and the wiring, checked against each other as either changes.
+  const codeIssues = useMemo(() => checkPins(project), [project]);
+  const lint = useMemo(() => codeIssues.filter(i => i.line).map(i => ({ line: i.line!, level: i.level, text: `${i.title}: ${i.text}` })), [codeIssues]);
+  // Compile errors appear a moment after typing stops, without pressing Verify.
+  const hasBoard = project.parts.some(p => isBoard(p.type));
+  useEffect(() => {
+    if (running || !hasBoard) return;
+    const t = setTimeout(() => {
+      try { compile(project.code); setProblem(p => (p?.kind === 'build' ? null : p)); }
+      catch (e) { setProblem({ kind: 'build', line: e instanceof CompileError ? e.line : 1, message: (e as Error).message }); }
+    }, 650);
+    return () => clearTimeout(t);
+  }, [project.code, running, hasBoard]);
+  // While it runs, each global's value sits at the end of the line that declares it.
+  const inlineValues = useMemo(() => (running && debugInfo ? debugInfo.vars.filter(v => v.line > 0).map(v => ({ line: v.line, text: `${v.name} = ${v.value}` })) : []), [running, debugInfo]);
   const debugActions: DebugActions = {
     onContinue: () => { sim.current?.resume(); debugDirty.current = true; },
     onStep: () => { sim.current?.stepLine(); debugDirty.current = true; },
@@ -555,7 +575,8 @@ export default function App() {
 
   const board = project.parts.find(p => isBoard(p.type));
   const starter = project.starter ? STARTERS.find(x => x.id === project.starter) : undefined;
-  const tabs: [ViewName, string][] = [['home', 'Learn'], ['build', 'Build'], ['discover', 'Parts in 3D']];
+  const onPhoneBuild = view === 'build' ? 'hidden sm:inline-flex' : '';
+  const tabs: [ViewName, string, string][] = [['home', 'Learn', 'Learn'], ['build', 'Build', 'Build'], ['discover', 'Parts in 3D', 'Parts']];
 
   /** Built fresh each time the palette opens, so every command acts on the current project. */
   const buildCommands = (): Command[] => {
@@ -564,6 +585,9 @@ export default function App() {
       list.push({ id: 'verify', group: 'Simulation', label: 'Verify the sketch compiles', keywords: 'check compile build', icon: <CircleCheck size={14} />, run: verify });
       list.push({ id: 'run', group: 'Simulation', label: running ? 'Stop the simulation' : 'Start the simulation', hint: 'Ctrl ↵', icon: running ? <Square size={14} /> : <Play size={14} />, run: () => keys.current.toggle() });
       list.push({ id: 'panel', group: 'View', label: panel ? 'Hide the side panel' : 'Show the side panel', icon: <PanelRight size={14} />, run: togglePanel });
+      list.push({ id: 'calc', group: 'Tools', label: 'Calculators', keywords: 'led resistor voltage divider 555 timer ohm law', icon: <Calculator size={14} />, run: () => setCalcOpen(n => n + 1) });
+      if (breakpoints.length) list.push({ id: 'bp-clear', group: 'Debug', label: `Clear ${breakpoints.length} breakpoint${breakpoints.length === 1 ? '' : 's'}`, icon: <CircleDot size={14} />, run: () => setBreakpoints([]) });
+      if (running && paused !== null) list.push({ id: 'bp-go', group: 'Debug', label: 'Continue from the breakpoint', hint: 'F8', icon: <Play size={14} />, run: debugActions.onContinue });
       if (starter) list.push({ id: 'guide', group: 'View', label: 'Open the project guide', icon: <BookOpen size={14} />, run: () => setPanel('guide') });
     }
     list.push(
@@ -607,6 +631,7 @@ export default function App() {
             <span className="rounded border border-line-2 px-1 font-mono text-[10px] font-medium text-fg-2">IDE</span>
           </span>
         </button>
+        <div className="hidden sm:block">
         <Menu label="XavierLabs apps" align="left" trigger={<LayoutGrid size={15} />} items={[
           { label: 'XavierLabs IDE', hint: 'you are here', icon: <Logo size={14} />, run: () => setView('home') },
           { label: 'XavierLabs AI', hint: 'research agents', icon: <Terminal size={14} />, run: () => window.open(XAVIERLABS.lab, '_blank', 'noopener') },
@@ -614,10 +639,13 @@ export default function App() {
           'divider',
           { label: 'GitHub @venstqs', icon: <GithubMark size={14} />, run: () => window.open(XAVIERLABS.github, '_blank', 'noopener') },
         ]} />
+        </div>
 
         <nav className="seg shrink-0" aria-label="Sections">
-          {tabs.map(([v, label]) => (
-            <button key={v} onClick={() => setView(v)} aria-current={view === v ? 'page' : undefined}>{label}</button>
+          {tabs.map(([v, label, short]) => (
+            <button key={v} onClick={() => setView(v)} aria-current={view === v ? 'page' : undefined}>
+              {short === label ? label : <><span className="sm:hidden">{short}</span><span className="hidden sm:inline">{label}</span></>}
+            </button>
           ))}
         </nav>
 
@@ -641,9 +669,9 @@ export default function App() {
           <Search size={14} aria-hidden="true" /> Search or jump to
           <span className="ml-auto flex gap-0.5"><span className="kbd">Ctrl</span><span className="kbd">K</span></span>
         </button>
-        <button className="btn btn-ghost btn-icon lg:hidden" onClick={() => setPalette(true)} aria-label="Search" data-tip="Search  Ctrl K"><Search size={15} /></button>
-        <button className="btn btn-ghost btn-icon" onClick={() => setSettingsOpen('editor')} aria-label="Settings" data-tip="Settings  Ctrl ,"><Settings size={15} /></button>
-        <button className="btn btn-ghost btn-icon" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} data-tip={theme === 'dark' ? 'Light theme' : 'Dark theme'}>
+        <button className={`btn btn-ghost btn-icon lg:hidden ${onPhoneBuild}`} onClick={() => setPalette(true)} aria-label="Search" data-tip="Search  Ctrl K"><Search size={15} /></button>
+        <button className={`btn btn-ghost btn-icon ${onPhoneBuild}`} onClick={() => setSettingsOpen('editor')} aria-label="Settings" data-tip="Settings  Ctrl ,"><Settings size={15} /></button>
+        <button className={`btn btn-ghost btn-icon ${onPhoneBuild}`} onClick={toggleTheme} aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} data-tip={theme === 'dark' ? 'Light theme' : 'Dark theme'}>
           {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
         </button>
 
@@ -666,16 +694,18 @@ export default function App() {
             <button className="btn btn-ghost btn-sm hidden gap-1.5 xl:inline-flex" onClick={() => void share()} data-tip="Copy a link to this circuit"><Share2 size={14} /> Share</button>
             <button className="btn btn-ghost btn-icon" onClick={togglePanel} aria-pressed={!!panel} aria-label="Toggle side panel" data-tip="Side panel" data-tip-pos="left"><PanelRight size={15} /></button>
             <span className="divider-v hidden sm:block" />
+            <div className="hidden sm:block">
             <Menu label="Simulation speed" trigger={<span className={`flex items-center gap-1 font-mono text-[11.5px] tabular-nums ${prefs.sim.speed !== 1 ? 'text-fg' : 'text-fg-2'}`}><Gauge size={14} />{prefs.sim.speed}×</span>}
               items={SPEEDS.map(v => ({ label: `${v === prefs.sim.speed ? '✓ ' : ''}${v}× ${v < 1 ? 'slow motion' : v === 1 ? 'real time' : 'fast forward'}`, run: () => setSettings('sim', { speed: v }) }))} />
+            </div>
             {running ? (
-              <button className="btn w-[9.5rem] justify-between" onClick={stop} data-tip="Ctrl Enter" data-tip-pos="left">
-                <span className="flex items-center gap-2"><Square size={11} fill="currentColor" aria-hidden="true" /> Stop</span>
+              <button className="btn justify-between gap-2 sm:w-[9.5rem]" onClick={stop} aria-label="Stop the simulation" data-tip="Ctrl Enter" data-tip-pos="left">
+                <span className="flex items-center gap-2"><Square size={11} fill="currentColor" aria-hidden="true" /><span className="hidden sm:inline">Stop</span></span>
                 <span className="font-mono text-[12px] text-fg-2 tabular-nums">{seconds.toFixed(1)} s</span>
               </button>
             ) : (
-              <button className="btn btn-primary w-[9.5rem]" onClick={start} data-tip="Ctrl Enter" data-tip-pos="left">
-                <Play size={13} fill="currentColor" aria-hidden="true" /> Start simulation
+              <button className="btn btn-primary sm:w-[9.5rem]" onClick={start} aria-label="Start simulation" data-tip="Ctrl Enter" data-tip-pos="left">
+                <Play size={13} fill="currentColor" aria-hidden="true" /><span className="hidden sm:inline">Start simulation</span>
               </button>
             )}
           </>
@@ -706,8 +736,9 @@ export default function App() {
                 serialCount={serial.lines.length}
                 recorder={recorder.current} simNow={simNow} onClearProbes={() => { recorder.current.clear(); setSimNow(t => t + 1e-9); }}
                 debugCount={breakpoints.length} debugOpen={debugOpen} pausedLine={paused}
+                codeIssues={codeIssues} onCodeLine={showCodeLine} calcOpen={calcOpen}
                 debugTab={<DebugPanel running={running} info={debugInfo} breakpoints={breakpoints} actions={debugActions}
-                  onClearBreakpoints={() => setBreakpoints([])} onShowLine={() => setPanel('code')} />} />
+                  onClearBreakpoints={() => setBreakpoints([])} onShowLine={showCodeLine} />} />
               </Suspense>
             </div>
             {panel && (
@@ -728,7 +759,8 @@ export default function App() {
                     onExplore={explore}
                     challenge={challenge ? { c: challenge, crit, done: done.includes(challenge.id), next: nextChallenge } : undefined}
                     onNextChallenge={openChallenge} codeLocked={!!project.lesson?.lockCode}
-                    breakpoints={breakpoints} onToggleBreakpoint={toggleBreakpoint} pausedLine={paused} debug={running && sim.current?.hasSketch ? debugActions : null} />
+                    breakpoints={breakpoints} onToggleBreakpoint={toggleBreakpoint} pausedLine={paused} debug={running && sim.current?.hasSketch ? debugActions : null}
+                    lint={lint} goLine={goLine} inlineValues={inlineValues} />
                   </Suspense>
                 </div>
               </>

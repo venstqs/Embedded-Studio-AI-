@@ -53,6 +53,8 @@ export class Runtime {
   serialOut = '';
   serialIn = '';
   servos = new Map<number, number>();
+  /** NeoPixel strips by data pin: the colours last sent with show(), and the brightness. */
+  pixels = new Map<number, { shown: number[]; bright: number }>();
   tones = new Map<number, { hz: number; until: number }>();
   lcd = { on: false, backlight: false, rows: ['', ''], cols: 16, col: 0, row: 0 };
   LED: number;
@@ -66,6 +68,8 @@ export class Runtime {
   paused: number | null = null;
   /** The last line that started running. */
   line = 0;
+  /** The functions running right now, outermost first: setup or loop, then whatever they called. */
+  cs: string[] = [];
   private ticks = 0;
   private wallStart = 0;
   private io: BoardIO;
@@ -250,6 +254,35 @@ export class Runtime {
         write: (a: number) => { if (pin >= 0) this.servos.set(pin, Math.min(180, Math.max(0, +a || 0))); },
         writeMicroseconds: (u: number) => { if (pin >= 0) this.servos.set(pin, Math.min(180, Math.max(0, ((u - 544) / (2400 - 544)) * 180))); },
         read: () => Math.round(this.servos.get(pin) ?? 0),
+      };
+    }
+    if (cls === 'Adafruit_NeoPixel') {
+      const n = Math.max(1, Math.min(256, Math.trunc(args[0] ?? 8))), pin = Math.trunc(args[1] ?? 6);
+      const buf: number[] = new Array(n).fill(0);
+      const strip = { shown: new Array<number>(n).fill(0), bright: 255 };
+      let bright = 255;
+      const byte = (v: number) => Math.min(255, Math.max(0, Math.trunc(+v || 0)));
+      const pack = (r: number, g: number, b: number) => (byte(r) << 16) | (byte(g) << 8) | byte(b);
+      return {
+        begin: () => { const p = this.pin(pin, 'Adafruit_NeoPixel'); p.mode = 1; this.pixels.set(pin, strip); this.io.pinsChanged(); },
+        // Colours only reach the LEDs on show(), about 30 µs per LED on the wire.
+        show: () => { strip.shown = buf.slice(); strip.bright = bright; this.us += 30 * n; },
+        clear: () => { buf.fill(0); },
+        setPixelColor: (i: number, a: number, g?: number, b?: number) => { i = Math.trunc(i); if (i >= 0 && i < n) buf[i] = g === undefined ? Math.trunc(a) & 0xffffff : pack(a, g, b ?? 0); },
+        fill: (c = 0, first = 0, count = 0) => { const s = Math.max(0, Math.trunc(first)), e = count > 0 ? Math.min(n, s + Math.trunc(count)) : n; for (let i = s; i < e; i++) buf[i] = Math.trunc(c) & 0xffffff; },
+        setBrightness: (v: number) => { bright = byte(v); },
+        getBrightness: () => bright,
+        numPixels: () => n,
+        getPixelColor: (i: number) => buf[Math.trunc(i)] ?? 0,
+        Color: (r: number, g: number, b: number) => pack(r, g, b),
+        // Hue 0 to 65535 goes once round the colour wheel, as in the Adafruit library.
+        ColorHSV: (h = 0, s = 255, v = 255) => {
+          const hue = ((((Math.trunc(h) % 65536) + 65536) % 65536) / 65536) * 6, sat = byte(s) / 255, val = byte(v) / 255;
+          const k = Math.floor(hue), f = hue - k, P = val * (1 - sat), Q = val * (1 - sat * f), T = val * (1 - sat * (1 - f));
+          const [r, g, b] = [[val, T, P], [Q, val, P], [P, val, T], [P, Q, val], [T, P, val], [val, P, Q]][k % 6];
+          return pack(r * 255, g * 255, b * 255);
+        },
+        gamma32: (c: number) => { const gm = (x: number) => Math.round(255 * Math.pow((x & 255) / 255, 2.6)); return (gm(c >> 16) << 16) | (gm(c >> 8) << 8) | gm(c); },
       };
     }
     if (cls === 'DHT') {

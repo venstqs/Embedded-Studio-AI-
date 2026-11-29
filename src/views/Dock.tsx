@@ -33,7 +33,7 @@ export function Dock({ tabs, state, setState }: { tabs: DockTabDef[]; state: Doc
     window.addEventListener('pointerup', up);
   };
   return (
-    <section className="relative flex shrink-0 flex-col border-t border-line bg-surface" style={{ height: state.open ? state.h : 33 }} aria-label="Bottom panel">
+    <section className="@container relative flex shrink-0 flex-col border-t border-line bg-surface" style={{ height: state.open ? state.h : 33 }} aria-label="Bottom panel">
       {state.open && (
         <div role="separator" aria-orientation="horizontal" aria-label="Resize bottom panel" tabIndex={0} onPointerDown={startResize}
           onKeyDown={e => { if (e.key === 'ArrowUp') setState({ ...state, h: Math.min(window.innerHeight * 0.65, state.h + 24) }); if (e.key === 'ArrowDown') setState({ ...state, h: Math.max(120, state.h - 24) }); }}
@@ -46,9 +46,9 @@ export function Dock({ tabs, state, setState }: { tabs: DockTabDef[]; state: Doc
           {tabs.map(t => {
             const on = state.open && t.id === active.id;
             return (
-              <button key={t.id} role="tab" aria-selected={on} onClick={() => setState({ ...state, open: on ? false : true, tab: t.id })}
+              <button key={t.id} role="tab" aria-selected={on} onClick={() => setState({ ...state, open: on ? false : true, tab: t.id })} title={t.label}
                 className={`flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-[12px] font-medium whitespace-nowrap transition-colors ${on ? 'bg-surface-2 text-fg' : 'text-fg-3 hover:text-fg-2'}`}>
-                <span className={on ? 'text-fg-2' : ''}>{t.icon}</span>{t.label}{t.badge}
+                <span className={on ? 'text-fg-2' : ''}>{t.icon}</span><span className="@max-[500px]:sr-only">{t.label}</span>{t.badge}
               </button>
             );
           })}
@@ -122,8 +122,8 @@ export function SerialPanel({ code, running, serial, onClear, onSend, onToast }:
           {BAUDS.map(b => <option key={b} value={b}>{b} baud</option>)}
         </select>
         <div className="seg" role="group" aria-label="Serial view">
-          <button onClick={() => setGraph(false)} aria-pressed={!graph} data-tip="Text"><TextAlignStart size={12} /><span className="ml-1 hidden sm:inline">Text</span></button>
-          <button onClick={() => setGraph(true)} aria-pressed={graph} data-tip="Plotter"><ChartLine size={12} /><span className="ml-1 hidden sm:inline">Plot</span></button>
+          <button onClick={() => setGraph(false)} aria-pressed={!graph} data-tip="Text"><TextAlignStart size={12} /><span className="ml-1 hidden @min-[480px]:inline">Text</span></button>
+          <button onClick={() => setGraph(true)} aria-pressed={graph} data-tip="Plotter"><ChartLine size={12} /><span className="ml-1 hidden @min-[480px]:inline">Plot</span></button>
         </div>
         {filter !== null && (
           <label className="relative ml-1 flex min-w-0 max-w-64 flex-1 items-center">
@@ -132,7 +132,7 @@ export function SerialPanel({ code, running, serial, onClear, onSend, onToast }:
           </label>
         )}
         <span className="flex-1" />
-        <span className="hidden font-mono text-[10.5px] text-fg-3 tabular-nums md:inline">{count} lines{cfg.timestamps ? ' · timestamps' : ''}{cfg.view === 'hex' ? ' · hex' : ''}</span>
+        <span className="hidden font-mono text-[10.5px] whitespace-nowrap text-fg-3 tabular-nums @min-[600px]:inline">{count} lines{cfg.timestamps ? ' · timestamps' : ''}{cfg.view === 'hex' ? ' · hex' : ''}</span>
         <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setFilter(f => (f === null ? '' : null))} aria-pressed={filter !== null} aria-label="Filter lines" data-tip="Filter"><Search size={13} /></button>
         <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setFrozen(f => (f ? null : serial.lines))} aria-pressed={!!frozen} aria-label={frozen ? 'Resume' : 'Pause the view'} data-tip={frozen ? 'Resume' : 'Pause view'}>
           {frozen ? <Play size={13} /> : <Pause size={13} />}
@@ -337,11 +337,13 @@ export function ProbesPanel({ probes, recorder, now, running, onRemove, onClear,
 
   if (!probes.length) {
     return (
-      <div className="grid flex-1 place-items-center p-6 text-center">
-        <div className="max-w-sm">
-          <span className="mx-auto mb-3 grid h-10 w-10 place-items-center rounded-lg border border-line-2 bg-surface-2 text-fg-2"><Crosshair size={18} /></span>
-          <p className="text-[13.5px] font-semibold">No probes yet</p>
-          <p className="mt-1 text-[12.5px] leading-relaxed text-fg-2">Pick the probe tool <span className="kbd">P</span> in the toolbar, then click any pin or breadboard hole. Each probe shows its voltage on the circuit and is graphed here, like a multi-channel scope.</p>
+      <div className="scroll flex min-h-0 flex-1 overflow-auto p-3">
+        <div className="m-auto flex max-w-md items-start gap-3">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-line-2 bg-surface-2 text-fg-2"><Crosshair size={17} /></span>
+          <div>
+            <p className="text-[13.5px] font-semibold">No probes yet</p>
+            <p className="mt-0.5 text-[12.5px] leading-relaxed text-fg-2">Pick the probe tool <span className="kbd">P</span>, then click any pin or breadboard hole. Each probe shows its voltage on the circuit and is graphed here, like a multi-channel scope.</p>
+          </div>
         </div>
       </div>
     );
@@ -414,7 +416,7 @@ export function ProbesPanel({ probes, recorder, now, running, onRemove, onClear,
             </span>
           )}
           <span className="flex-1" />
-          {!running && !frozen && <span className="hidden truncate text-[11.5px] text-fg-3 xl:inline">Start the simulation to record.</span>}
+          {!running && !frozen && <span className="hidden truncate text-[11.5px] text-fg-3 @min-[720px]:inline">Start the simulation to record.</span>}
           <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setFrozen(f => (f ? null : { now, traces: new Map(probes.map(p => { const t = recorder.get(p.id); return [p.id, t ? { t: [...t.t], v: [...t.v] } : { t: [], v: [] }]; })) }))}
             aria-pressed={!!frozen} aria-label={frozen ? 'Resume' : 'Freeze the graph'} data-tip={frozen ? 'Resume' : 'Freeze'}>
             {frozen ? <Play size={13} /> : <Pause size={13} />}
@@ -499,6 +501,9 @@ export function DebugPanel({ running, info, breakpoints, actions, onClearBreakpo
             ? <button className="hover:underline" onClick={() => onShowLine(paused)} data-tip="Show in the code">{status}</button>
             : status}
         </span>
+        {running && paused !== null && info && info.stack.length > 0 && (
+          <span className="hidden min-w-0 truncate font-mono text-[11px] text-fg-2 @min-[620px]:inline" title="Call stack">{info.stack.map(f => `${f}()`).join(' › ')}</span>
+        )}
         {running && (paused !== null
           ? <>
               <button className="btn btn-sm gap-1.5" onClick={actions.onContinue} data-tip="Continue  F8"><Play size={12} aria-hidden="true" />Continue</button>
@@ -511,19 +516,21 @@ export function DebugPanel({ running, info, breakpoints, actions, onClearBreakpo
       </div>
 
       {!running || !info ? (
-        <div className="grid flex-1 place-items-center p-6 text-center">
-          <div className="max-w-sm">
-            <span className="mx-auto mb-3 grid h-10 w-10 place-items-center rounded-lg border border-line-2 bg-surface-2 text-fg-2"><Bug size={18} /></span>
-            <p className="text-[13.5px] font-semibold">{running ? 'This circuit has no board to debug' : 'Debug your sketch'}</p>
-            <p className="mt-1 text-[12.5px] leading-relaxed text-fg-2">
-              Click a line number in the code to set a breakpoint (or press <span className="kbd">F9</span> on that line), then start the simulation.
-              It pauses on that line and shows every variable and pin here. <span className="kbd">F10</span> runs one line, <span className="kbd">F8</span> continues.
-            </p>
+        <div className="scroll flex min-h-0 flex-1 overflow-auto p-3">
+          <div className="m-auto flex max-w-md items-start gap-3">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-line-2 bg-surface-2 text-fg-2"><Bug size={17} /></span>
+            <div>
+              <p className="text-[13.5px] font-semibold">{running ? 'This circuit has no board to debug' : 'Debug your sketch'}</p>
+              <p className="mt-0.5 text-[12.5px] leading-relaxed text-fg-2">
+                Click a line number (or press <span className="kbd">F9</span>) to set a breakpoint, then start the simulation.
+                It stops on that line and shows every variable and pin. <span className="kbd">F10</span> runs one line, <span className="kbd">F8</span> continues.
+              </p>
+            </div>
           </div>
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-2">
-          <section className="scroll min-h-0 overflow-auto border-line md:border-r" aria-label="Variables">
+        <div className="grid min-h-0 flex-1 grid-cols-1 @min-[620px]:grid-cols-2">
+          <section className="scroll min-h-0 overflow-auto border-line @min-[620px]:border-r" aria-label="Variables">
             <div className="sticky top-0 grid grid-cols-[minmax(0,1fr)_64px_minmax(0,1.2fr)] gap-2 border-b border-line bg-surface px-3 py-1.5 font-mono text-[10px] text-fg-3">
               <span>variable</span><span>type</span><span className="text-right">value</span>
             </div>

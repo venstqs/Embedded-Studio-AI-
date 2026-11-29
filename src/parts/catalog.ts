@@ -92,6 +92,12 @@ export const PARTS: Record<PartType, PartSpec> = {
     pins: [pin('A', 'Anode (+, long leg)', 0, 0, 'passive'), pin('K', 'Cathode (−, short leg)', 12, 0, 'passive')],
     defaults: { color: 'red' },
   },
+  neopixel: {
+    name: 'NeoPixel strip', group: 'Outputs', blurb: 'Eight RGB LEDs on one data wire. Each can be any colour, set from code.',
+    box: [-8, -34, 182, 4],
+    pins: [pin('GND', 'Ground (−)', 0, 0, 'ground'), pin('DIN', 'Data in', 12, 0, 'digital'), pin('VCC', '5V power (+)', 24, 0, 'power')],
+    defaults: {},
+  },
   rgb_led: {
     name: 'RGB LED', group: 'Outputs', blurb: 'Three LEDs in one. Mix red, green and blue into any color.',
     box: [-6, -54, 42, 4],
@@ -247,7 +253,7 @@ export const PART_ORDER: PartType[] = [
   'ne555',
   'custom',
   'button', 'switch', 'potentiometer',
-  'rgb_led', 'seg7', 'buzzer', 'motor', 'servo', 'lcd', 'relay',
+  'rgb_led', 'neopixel', 'seg7', 'buzzer', 'motor', 'servo', 'lcd', 'relay',
   'ldr', 'ultrasonic', 'dht11',
   'multimeter', 'scope',
 ];
@@ -295,7 +301,7 @@ export function wireGeom(a: { x: number; y: number }, b: { x: number; y: number 
 }
 
 const PREFIX: Record<PartType, string> = {
-  uno: 'MCU', esp32: 'MCU', breadboard: 'BB', battery: 'BT', led: 'LED', rgb_led: 'LED', resistor: 'R', button: 'SW',
+  uno: 'MCU', esp32: 'MCU', breadboard: 'BB', battery: 'BT', led: 'LED', rgb_led: 'LED', neopixel: 'LED', resistor: 'R', button: 'SW',
   potentiometer: 'RV', ldr: 'LDR', buzzer: 'BZ', servo: 'M', ultrasonic: 'U', dht11: 'U', lcd: 'LCD', relay: 'K',
   capacitor: 'C', diode: 'D', npn: 'Q', motor: 'M', seg7: 'DS', switch: 'SW', multimeter: 'XMM', scope: 'XSC', ne555: 'U', custom: 'U',
 };
@@ -320,6 +326,7 @@ export function partValue(p: { type: PartType; props: Record<string, number | st
     case 'capacitor': return formatFarads(+p.props.uf || 100);
     case 'led': return `${String(p.props.color ?? 'red')} LED`;
     case 'rgb_led': return 'common cathode';
+    case 'neopixel': return '8 × WS2812';
     case 'potentiometer': return '10 kΩ';
     case 'battery': return '9 V';
     case 'diode': return '1N4007';

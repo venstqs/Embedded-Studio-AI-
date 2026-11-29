@@ -564,6 +564,47 @@ void loop() {}
     },
   },
   {
+    id: 'rainbow', title: 'Rainbow strip', level: 'Next steps',
+    summary: 'Eight NeoPixels on one data wire, with a rainbow rolling along them.',
+    tryIt: [
+      'Change hue += 512 to hue += 2048 and the rainbow races along.',
+      'Replace the colour with strip.Color(255, 0, 0) for a red bar, then mix your own.',
+    ],
+    parts: ['uno', 'neopixel'],
+    build: () => {
+      const b = new Bench('uno');
+      b.put('strip', 'neopixel', 'GND', 'f3');
+      b.power();
+      b.wire('j3', 'bn3', BLACK);
+      b.wire('j5', 'bp5', RED);
+      b.wire('board:D6', 'j4', ORANGE);
+      return b.done('Rainbow strip', `// A rainbow that rolls along eight NeoPixels on pin 6.
+#include <Adafruit_NeoPixel.h>
+
+const int PIN = 6;
+const int COUNT = 8;
+Adafruit_NeoPixel strip(COUNT, PIN, NEO_GRB + NEO_KHZ800);
+
+long hue = 0;   // 0 to 65535 is once round the colour wheel
+
+void setup() {
+  strip.begin();
+  strip.setBrightness(80);   // 0 to 255
+}
+
+void loop() {
+  for (int i = 0; i < COUNT; i++) {
+    long h = hue + i * 65536L / COUNT;
+    strip.setPixelColor(i, strip.gamma32(strip.ColorHSV(h)));
+  }
+  strip.show();   // nothing changes until show()
+  hue += 512;
+  delay(20);
+}
+`);
+    },
+  },
+  {
     id: 'ne555', title: 'Blink with a 555 timer', level: 'Next steps',
     summary: 'Make an LED blink on its own with a 555 chip, two resistors and a capacitor—no microcontroller, no code.',
     tryIt: [
