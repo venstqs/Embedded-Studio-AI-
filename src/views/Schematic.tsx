@@ -169,7 +169,8 @@ export default function Schematic(props: Props) {
     for (const p of shown) { const s = positions?.[p.id]; if (s) pos.set(p.id, s); }
 
     // Nets: what each one is, and where its visible pins sit.
-    const groups = new Map<string, { pts: Pt[]; refs: string[]; ground: boolean; supply: string | null }>();
+    // Each visible pin also keeps the direction it points out of its symbol, so a supply or ground flag can continue that way.
+    const groups = new Map<string, { pts: Pt[]; refs: string[]; dirs: Pt[]; owners: string[]; ground: boolean; supply: string | null }>();
     for (const p of shown) {
       const sym = syms.get(p.id)!, [px, py] = pos.get(p.id)!;
       for (const [pid, [dx, dy]] of Object.entries(sym.pins)) {
@@ -185,14 +186,20 @@ export default function Schematic(props: Props) {
             if (q.kind === 'ground') ground = true;
             if (q.kind === 'power') supply = q.part.type === 'battery' ? '+9V' : q.id;
           }
-          g = { pts: [], refs: [], ground, supply: ground ? null : supply };
+          g = { pts: [], refs: [], dirs: [], owners: [], ground, supply: ground ? null : supply };
           groups.set(root, g);
         }
         // Pins that share a spot (the two halves of a button) count once.
-        if (!g.pts.some(([x, y]) => x === px + dx && y === py + dy)) { g.pts.push([px + dx, py + dy]); g.refs.push(r); }
+        if (!g.pts.some(([x, y]) => x === px + dx && y === py + dy)) {
+          g.pts.push([px + dx, py + dy]); g.refs.push(r); g.owners.push(p.id);
+          g.dirs.push(Math.abs(dx) >= Math.abs(dy) ? [Math.sign(dx) || 1, 0] : [0, Math.sign(dy) || -1]);
+        }
       }
     }
-    return { shown, syms, pos, groups, nets };
+    // A flag above or below a symbol takes the spot of its name or value, which then move to the side.
+    const flagUp = new Set<string>(), flagDown = new Set<string>();
+    for (const g of groups.values()) if (g.ground || g.supply) g.dirs.forEach(([, dy], i) => { if (dy < 0) flagUp.add(g.owners[i]); if (dy > 0) flagDown.add(g.owners[i]); });
+    return { shown, syms, pos, groups, nets, flagUp, flagDown };
   }, [parts, wires, positions]);
 
   const fit = useCallback(() => {
@@ -267,13 +274,20 @@ export default function Schematic(props: Props) {
             );
           })}
           {/* Ground and supply symbols at each pin, instead of long wires */}
-          {groups.map((g, gi) => (g.ground || g.supply) && g.pts.map(([x, y], i) => (
-            <g key={`${gi}-${i}`} transform={`translate(${x} ${y})`}>
-              {g.ground
-                ? <path d="M0 0V12M-9 12H9M-6 16H6M-3 20H3" {...S} strokeWidth={1.4} />
-                : <g><path d="M0 0V-12M-7 -12H7" {...S} strokeWidth={1.4} /><text y={-16} textAnchor="middle" style={T(8.5, 'var(--fg)', 700)}>{g.supply}</text></g>}
-            </g>
-          )))}
+          {groups.map((g, gi) => (g.ground || g.supply) && g.pts.map(([x, y], i) => {
+            // Point the flag the way the pin points, so flags on neighbouring pins never cross.
+            const [dx, dy] = g.dirs[i], ang = (Math.atan2(dy, dx) * 180) / Math.PI;
+            return (
+              <g key={`${gi}-${i}`} transform={`translate(${x} ${y})`}>
+                {g.ground
+                  ? <path d="M0 0V12M-9 12H9M-6 16H6M-3 20H3" transform={`rotate(${ang - 90})`} {...S} strokeWidth={1.4} />
+                  : <g>
+                      <path d="M0 0V-12M-7 -12H7" transform={`rotate(${ang + 90})`} {...S} strokeWidth={1.4} />
+                      <text x={dx * 18} y={dy ? dy * 16 + (dy > 0 ? 8 : 0) : 3} textAnchor={dx > 0 ? 'start' : dx < 0 ? 'end' : 'middle'} style={T(8.5, 'var(--fg)', 700)}>{g.supply}</text>
+                    </g>}
+              </g>
+            );
+          }))}
           {/* Symbols */}
           {model.shown.map(p => {
             const s = model.syms.get(p.id)!, [x, y] = model.pos.get(p.id)!;
@@ -284,8 +298,12 @@ export default function Schematic(props: Props) {
                 <rect x={-s.w / 2 - 6} y={-s.h / 2 - 6} width={s.w + 12} height={s.h + 12} rx={6} fill="transparent"
                   style={on ? { stroke: 'var(--fg)', strokeDasharray: '4 3' } : undefined} strokeWidth={1} />
                 {s.draw(p, running ? live[p.id] : undefined)}
-                <text x={s.box ? 0 : 0} y={-s.h / 2 - 10} textAnchor="middle" style={T(9.5, 'var(--fg)', 700)}>{refs.get(p.id)}</text>
-                {val && <text x={0} y={s.h / 2 + 16} textAnchor="middle" style={T(8.5)}>{val}</text>}
+                {model.flagUp.has(p.id)
+                  ? <text x={-s.w / 2 - 8} y={4} textAnchor="end" style={T(9.5, 'var(--fg)', 700)}>{refs.get(p.id)}</text>
+                  : <text x={0} y={-s.h / 2 - 10} textAnchor="middle" style={T(9.5, 'var(--fg)', 700)}>{refs.get(p.id)}</text>}
+                {val && (model.flagDown.has(p.id)
+                  ? <text x={s.w / 2 + 8} y={4} textAnchor="start" style={T(8.5)}>{val}</text>
+                  : <text x={0} y={s.h / 2 + 16} textAnchor="middle" style={T(8.5)}>{val}</text>)}
               </g>
             );
           })}

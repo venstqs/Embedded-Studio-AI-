@@ -56,6 +56,16 @@ export class Runtime {
   tones = new Map<number, { hz: number; until: number }>();
   lcd = { on: false, backlight: false, rows: ['', ''], cols: 16, col: 0, row: 0 };
   LED: number;
+  // ---- debugger ----
+  /** True while any breakpoint is set or a step is pending; line markers skip all work otherwise. */
+  dbg = false;
+  breakpoints = new Set<number>();
+  /** Pause at the next statement, whatever line it is on. */
+  stepping = false;
+  /** The line the sketch is paused on, or null while it runs. */
+  paused: number | null = null;
+  /** The last line that started running. */
+  line = 0;
   private ticks = 0;
   private wallStart = 0;
   private io: BoardIO;
@@ -64,6 +74,17 @@ export class Runtime {
     this.io = io;
     this.LED = io.led;
   }
+
+  /** Called before every statement while debugging. Returns true to pause before it runs. */
+  brk(line: number): boolean {
+    this.line = line;
+    if (!this.stepping && !this.breakpoints.has(line)) return false;
+    this.stepping = false;
+    this.paused = line;
+    this.syncDebug();
+    return true;
+  }
+  syncDebug() { this.dbg = this.stepping || this.breakpoints.size > 0; }
 
   // ---- scheduling ----
   beginFrame(us: number) {

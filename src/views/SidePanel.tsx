@@ -5,7 +5,7 @@ import 'prismjs/components/prism-c';
 import 'prismjs/components/prism-cpp';
 import {
   ArrowDown, ArrowRight, ArrowUp, Check, CircleAlert, CircleCheck, Copy, Download, Ellipsis, FileCode,
-  Circle, Lightbulb, Lock, Search, Send, Settings2, Sparkles, TextAlignStart, Trophy, Type, WrapText, X,
+  Circle, Lightbulb, Lock, Pause, Play, Search, Send, Settings2, Sparkles, StepForward, TextAlignStart, Trophy, Type, WrapText, X,
 } from 'lucide-react';
 import type { Note, PartType, Project } from '../types';
 import { PARTS } from '../parts/catalog';
@@ -46,6 +46,11 @@ interface Props {
   onNextChallenge: (id: string) => void;
   /** A classroom lesson locked the code. */
   codeLocked: boolean;
+  /** Debugger: breakpoints (line numbers), the line the sketch is paused on, and its controls while it runs. */
+  breakpoints: number[];
+  onToggleBreakpoint: (line: number) => void;
+  pausedLine: number | null;
+  debug: { onContinue: () => void; onStep: () => void; onPause: () => void } | null;
 }
 
 export default function SidePanel(p: Props) {
@@ -78,6 +83,64 @@ export default function SidePanel(p: Props) {
     </div>
   );
 }
+
+
+// ---------- Autocomplete ----------
+
+interface Completion { label: string; insert: string; sig: string; doc: string; kind: 'fn' | 'const' | 'kw' | 'word' }
+const fn = (label: string, args: string, doc: string): Completion => ({ label, insert: `${label}()`, sig: `(${args})`, doc, kind: 'fn' });
+/** Everything the simulator's compiler understands, with the signature and a line on what it does. */
+const API: Completion[] = [
+  fn('pinMode', 'pin, mode', 'Set a pin to INPUT, OUTPUT or INPUT_PULLUP.'),
+  fn('digitalWrite', 'pin, value', 'Drive a pin HIGH (5 V) or LOW (0 V).'),
+  fn('digitalRead', 'pin', 'Read a pin: HIGH or LOW.'),
+  fn('analogRead', 'pin', 'Read the voltage on A0 to A5 as a number from 0 to 1023.'),
+  fn('analogWrite', 'pin, value', 'PWM from 0 to 255 on the pins marked ~ (3, 5, 6, 9, 10, 11).'),
+  fn('delay', 'ms', 'Wait this many milliseconds.'),
+  fn('delayMicroseconds', 'us', 'Wait this many microseconds.'),
+  fn('millis', '', 'Milliseconds since the board started. Use it to time things without delay().'),
+  fn('micros', '', 'Microseconds since the board started.'),
+  fn('pulseIn', 'pin, value', 'How long, in µs, a pin stays HIGH or LOW. Used with distance sensors.'),
+  fn('tone', 'pin, frequency, duration', 'Play a square wave in Hz. The duration in ms is optional.'),
+  fn('noTone', 'pin', 'Stop the tone on a pin.'),
+  fn('map', 'value, fromLow, fromHigh, toLow, toHigh', 'Rescale a number from one range to another.'),
+  fn('constrain', 'x, low, high', 'Keep a number between two limits.'),
+  fn('min', 'a, b', 'The smaller of two numbers.'),
+  fn('max', 'a, b', 'The larger of two numbers.'),
+  fn('abs', 'x', 'The number without its sign.'),
+  fn('sq', 'x', 'x times x.'),
+  fn('pow', 'base, exponent', 'base raised to the power of exponent.'),
+  fn('sqrt', 'x', 'Square root.'),
+  fn('sin', 'radians', 'Sine of an angle.'),
+  fn('cos', 'radians', 'Cosine of an angle.'),
+  fn('tan', 'radians', 'Tangent of an angle.'),
+  fn('round', 'x', 'Nearest whole number.'),
+  fn('floor', 'x', 'Round down.'),
+  fn('ceil', 'x', 'Round up.'),
+  fn('random', 'max', 'A random whole number from 0 to max - 1. random(min, max) also works.'),
+  fn('randomSeed', 'seed', 'Start the random sequence from a different place.'),
+  fn('bitRead', 'x, bit', 'One bit of a number: 0 or 1.'),
+  { label: 'Serial.begin', insert: 'Serial.begin(9600)', sig: '(baud)', doc: 'Open the serial port. 9600 matches the serial monitor.', kind: 'fn' },
+  fn('Serial.print', 'value', 'Send text or a number, without starting a new line.'),
+  fn('Serial.println', 'value', 'Send text or a number, then start a new line.'),
+  fn('Serial.available', '', 'How many characters are waiting to be read.'),
+  fn('Serial.read', '', 'Read one character, or -1 if nothing is waiting.'),
+  fn('Serial.peek', '', 'Look at the next character without taking it.'),
+  fn('Serial.parseInt', '', 'Read the next whole number that arrives.'),
+  fn('Serial.parseFloat', '', 'Read the next decimal number that arrives.'),
+  fn('Serial.readString', '', 'Read every waiting character as a String.'),
+  fn('Serial.readStringUntil', 'terminator', "Read characters up to a terminator, such as '\\n'."),
+  fn('Serial.write', 'value', 'Send one raw byte.'),
+];
+const CONSTS: Completion[] = ([
+  ['HIGH', '1, or 5 V on an Uno pin.'], ['LOW', '0, or 0 V.'], ['INPUT', 'A pin that reads.'], ['OUTPUT', 'A pin that drives.'],
+  ['INPUT_PULLUP', 'Reads HIGH until a button pulls it to ground.'], ['LED_BUILTIN', "The board's own LED, pin 13 on the Uno."],
+  ['A0', 'Analog input 0.'], ['A1', 'Analog input 1.'], ['A2', 'Analog input 2.'], ['A3', 'Analog input 3.'], ['A4', 'Analog input 4.'], ['A5', 'Analog input 5.'],
+  ['true', ''], ['false', ''],
+] as const).map(([label, doc]) => ({ label, insert: label, sig: '', doc, kind: 'const' as const }));
+const KWS: Completion[] = ['void', 'int', 'long', 'unsigned', 'float', 'double', 'bool', 'byte', 'char', 'String', 'const', 'if', 'else', 'for', 'while', 'switch', 'case', 'break', 'continue', 'return']
+  .map(label => ({ label, insert: label, sig: '', doc: '', kind: 'kw' as const }));
+const KNOWN = new Set([...API, ...CONSTS, ...KWS].map(c => c.label));
 
 // ---------- Code ----------
 
@@ -115,7 +178,7 @@ function saveFile(name: string, text: string, type = 'text/plain') {
 }
 
 function Code(p: Props) {
-  const { project, boardName, problem, onVerify, onSettings, onToast, codeLocked } = p;
+  const { project, boardName, problem, onVerify, onSettings, onToast, codeLocked, breakpoints, onToggleBreakpoint, pausedLine, debug } = p;
   const running = p.running || codeLocked;
   const setCode = (c: string) => { if (!codeLocked) p.setCode(c); };
   const { editor } = useSettings();
@@ -127,11 +190,75 @@ function Code(p: Props) {
   const [pos, setPos] = useState({ ln: 1, col: 1, sel: 0 });
   const [find, setFind] = useState<{ q: string; r: string; i: number } | null>(null);
   const area = () => document.getElementById('sketch') as HTMLTextAreaElement | null;
+  const gutter = useRef<HTMLDivElement>(null);
+
+  // ---- autocomplete ----
+  const [ac, setAc] = useState<{ items: Completion[]; i: number; from: number; to: number; x: number; y: number; up: boolean } | null>(null);
+  /** The last key typed a word character, so the list should follow it. */
+  const typed = useRef(false);
+  /** Names the sketch itself declares, offered after the Arduino functions. */
+  const words = useMemo(() => {
+    const bare = code.replace(/\/\*[\s\S]*?\*\/|\/\/.*$|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/gm, ' ');
+    const out = new Set<string>();
+    for (const m of bare.matchAll(/\b[A-Za-z_]\w{2,}\b/g)) if (!KNOWN.has(m[0])) out.add(m[0]);
+    return [...out].map(label => ({ label, insert: label, sig: '', doc: 'From your sketch.', kind: 'word' as const }));
+  }, [code]);
+  const accept = (c: Completion) => {
+    if (!ac) return;
+    setCode(code.slice(0, ac.from) + c.insert + code.slice(ac.to));
+    const at = ac.from + (c.insert.endsWith('()') && c.sig !== '()' ? c.insert.length - 1 : c.insert.length);
+    caret.current = [at, at];
+    setAc(null);
+    area()?.focus();
+  };
 
   useLayoutEffect(() => {
     const ta = area();
     if (caret.current && ta) { ta.setSelectionRange(...caret.current); caret.current = null; }
   }, [code]);
+
+  /** Offer the names that start with the word before the caret. `force` (Ctrl+Space) also works on an empty word. */
+  const suggest = (force = false) => {
+    const ta = area();
+    if (!ta || running) { setAc(null); return; }
+    const at = ta.selectionStart;
+    if (at !== ta.selectionEnd) { setAc(null); return; }
+    const before = code.slice(0, at), lineStart = before.lastIndexOf('\n') + 1, lineText = before.slice(lineStart);
+    const m = before.match(/[A-Za-z_]\w*(?:\.\w*)?$/);
+    const inText = (lineText.match(/"/g)?.length ?? 0) % 2 === 1 || /\/\//.test(lineText.replace(/"(?:\\.|[^"\\])*"/g, ''));
+    if (inText || (!force && (!m || (m[0].length < 2 && !m[0].includes('.'))))) { setAc(null); return; }
+    const prefix = m?.[0] ?? '', low = prefix.toLowerCase();
+    const items: Completion[] = [], seen = new Set<string>();
+    for (const c of [...API, ...CONSTS, ...KWS, ...words]) {
+      if (items.length >= 8) break;
+      if (seen.has(c.label) || c.label === prefix || !c.label.toLowerCase().startsWith(low)) continue;
+      seen.add(c.label); items.push(c);
+    }
+    if (!items.length) { setAc(null); return; }
+    const ctx = document.createElement('canvas').getContext('2d')!;
+    ctx.font = `${editor.fontSize}px ${getComputedStyle(ta).fontFamily}`;
+    const cw = ctx.measureText('M'.repeat(20)).width / 20;
+    const row = before.split('\n').length - 1, col = at - lineStart;
+    const x = (gutter.current?.offsetWidth ?? 0) + 12 + (col - prefix.length) * cw;
+    const below = 12 + (row + 1) * lh + 2;
+    const sc = scroller.current;
+    const up = !!sc && below + 280 > sc.scrollTop + sc.clientHeight && 12 + row * lh - 280 > sc.scrollTop;
+    setAc({ items, i: 0, from: at - prefix.length, to: at, x, y: up ? 12 + row * lh - 2 : below, up });
+  };
+  // After a word character, follow what is being typed.
+  useLayoutEffect(() => {
+    if (!typed.current) { setAc(null); return; }
+    typed.current = false;
+    suggest();
+  }, [code]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Bring the line the debugger stopped on into view.
+  useEffect(() => {
+    const sc = scroller.current;
+    if (pausedLine === null || !sc) return;
+    const top = 12 + (pausedLine - 1) * lh;
+    if (top < sc.scrollTop + lh || top > sc.scrollTop + sc.clientHeight - lh * 2) sc.scrollTo({ top: Math.max(0, top - sc.clientHeight / 3), behavior: 'smooth' });
+  }, [pausedLine, lh]);
 
   const readPos = () => {
     const ta = area();
@@ -155,6 +282,14 @@ function Code(p: Props) {
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
     const ta = e.target as HTMLTextAreaElement;
     if (ta.tagName !== 'TEXTAREA') return;
+    if (ac) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = ac.items.length; setAc({ ...ac, i: (ac.i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n }); return; }
+      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); accept(ac.items[ac.i]); return; }
+      if (e.key === 'Escape') { e.preventDefault(); setAc(null); return; }
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key === ' ') { e.preventDefault(); suggest(true); return; }
+    typed.current = !e.ctrlKey && !e.metaKey && !e.altKey && ((e.key.length === 1 && /[\w.]/.test(e.key)) || (e.key === 'Backspace' && !!ac));
+    if (e.key === 'F9') { e.preventDefault(); onToggleBreakpoint(ta.value.slice(0, ta.selectionStart).split('\n').length); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); setFind(f => f ?? { q: ta.value.slice(ta.selectionStart, ta.selectionEnd), r: '', i: 0 }); return; }
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'i') { e.preventDefault(); setCode(format(code, editor.tabSize)); return; }
     if (!editor.autoClose || running || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -219,7 +354,16 @@ function Code(p: Props) {
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-line bg-surface pr-1.5 pl-3 text-[12px]">
         <FileCode size={13} className="text-fg-3" aria-hidden="true" />
         <span className="font-mono text-fg">sketch.ino</span>
-        {running && <span className="chip ml-1 h-5 gap-1 text-[11px]"><Lock size={10} aria-hidden="true" />{codeLocked ? 'Locked by the lesson' : 'Read only'}</span>}
+        {running && !debug && <span className="chip ml-1 h-5 gap-1 text-[11px]"><Lock size={10} aria-hidden="true" />{codeLocked ? 'Locked by the lesson' : 'Read only'}</span>}
+        {debug && (pausedLine !== null ? (
+          <span className="ml-1 flex items-center gap-0.5">
+            <span className="chip h-5 gap-1 text-[11px] whitespace-nowrap text-warn"><span className="h-1.5 w-1.5 rounded-full bg-warn" aria-hidden="true" />Paused · line {pausedLine}</span>
+            <button className="btn btn-ghost btn-sm btn-icon" onClick={debug.onContinue} aria-label="Continue" data-tip="Continue  F8"><Play size={13} /></button>
+            <button className="btn btn-ghost btn-sm btn-icon" onClick={debug.onStep} aria-label="Run one line" data-tip="Step  F10"><StepForward size={13} /></button>
+          </span>
+        ) : (
+          <button className="btn btn-ghost btn-sm ml-1 gap-1 text-[11px]" onClick={debug.onPause} data-tip="Pause at the next line  F8"><Pause size={12} aria-hidden="true" />Pause</button>
+        ))}
         <span className="flex-1" />
         <button className="btn btn-ghost btn-sm gap-1.5" onClick={onVerify} disabled={!boardName} data-tip="Check that the code compiles">
           <CircleCheck size={14} aria-hidden="true" /><span className="hidden xl:inline">Verify</span>
@@ -258,18 +402,46 @@ function Code(p: Props) {
 
       <div ref={scroller} className={`scroll code-area min-h-0 overflow-auto ${editor.wrap ? 'wrap' : ''} flex-1`}
         style={{ fontSize: editor.fontSize, lineHeight: `${lh}px` }} onKeyUp={readPos} onMouseUp={readPos}>
-        <div className="flex min-h-full">
+        <div className="relative flex min-h-full">
           {showGutter && (
-            <div className="shrink-0 py-3 pr-2 pl-3 text-right select-none" style={{ color: 'var(--code-gutter)' }} aria-hidden="true">
-              {Array.from({ length: lines }, (_, i) => (
-                <div key={i} className={problem?.line === i + 1 ? 'rounded-sm bg-bad px-1 font-semibold text-white' : pos.ln === i + 1 ? 'px-1 text-[var(--code-fg)]' : 'px-1'}>{i + 1}</div>
+            <div ref={gutter} className="sticky left-0 z-10 shrink-0 py-3 pr-2 pl-1 select-none" style={{ color: 'var(--code-gutter)', background: 'var(--code-bg)' }}>
+              {Array.from({ length: lines }, (_, i) => {
+                const n = i + 1, bp = breakpoints.includes(n);
+                return (
+                  <button key={i} type="button" tabIndex={-1} onClick={() => onToggleBreakpoint(n)} aria-pressed={bp}
+                    aria-label={bp ? `Remove the breakpoint on line ${n}` : `Pause on line ${n}`}
+                    className="group flex w-full items-center justify-end gap-1.5 pl-1.5 text-right" style={{ height: lh }}>
+                    <span className={`h-2 w-2 shrink-0 rounded-full ${bp ? 'bg-bad shadow-[0_0_0_2px_color-mix(in_srgb,var(--bad)_25%,transparent)]' : 'group-hover:bg-bad/40'}`} aria-hidden="true" />
+                    <span className={problem?.line === n ? 'rounded-sm bg-bad px-1 font-semibold text-white' : pausedLine === n ? 'px-1 font-semibold text-warn' : pos.ln === n ? 'px-1 text-[var(--code-fg)]' : 'px-1'}>{n}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {pausedLine !== null && (
+            <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 z-[11]" style={{ top: 12 + (pausedLine - 1) * lh, height: lh, background: 'color-mix(in srgb, var(--warn) 15%, transparent)', boxShadow: 'inset 3px 0 0 var(--warn)' }} />
+          )}
+          {ac && (
+            <div role="listbox" aria-label="Suggestions" className="popover absolute z-20 w-[330px] max-w-[calc(100%-16px)] overflow-hidden p-1 font-sans"
+              style={{ left: Math.max(8, ac.x), top: ac.y, transform: ac.up ? 'translateY(-100%)' : undefined }}>
+              {ac.items.map((c, i) => (
+                <button key={c.label} type="button" role="option" aria-selected={i === ac.i} tabIndex={-1}
+                  onMouseDown={e => { e.preventDefault(); accept(c); }} onMouseEnter={() => setAc({ ...ac, i })}
+                  className={`flex w-full items-baseline gap-2 rounded px-2 py-1 text-left text-[12px] ${i === ac.i ? 'bg-surface-3' : ''}`}>
+                  <span className="w-3 shrink-0 text-center font-mono text-[10px] text-fg-3">{c.kind === 'fn' ? 'ƒ' : c.kind === 'const' ? '#' : c.kind === 'kw' ? 'k' : 'w'}</span>
+                  <span className="font-mono text-fg">{c.label}</span>
+                  <span className="truncate font-mono text-[11px] text-fg-3">{c.sig}</span>
+                </button>
               ))}
+              {ac.items[ac.i]?.doc && <p className="border-t border-line px-2 pt-1.5 pb-1 text-[11.5px] leading-snug text-fg-2">{ac.items[ac.i].doc}</p>}
             </div>
           )}
           <Editor
             value={code}
             onValueChange={setCode}
             onKeyDown={onKeyDown}
+            onBlur={() => setAc(null)}
+            onClick={() => setAc(null)}
             highlight={c => Prism.highlight(c, Prism.languages.cpp, 'cpp')}
             padding={12}
             tabSize={editor.tabSize}

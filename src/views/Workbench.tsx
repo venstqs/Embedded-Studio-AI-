@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical,
@@ -66,6 +66,12 @@ interface Props {
   /** Showing a recorded run: nothing can be edited, and readings come from the recording. */
   replaying: boolean;
   replayT: number;
+  /** The debugger tab, how many breakpoints are set, and a counter that brings the tab forward when it changes. */
+  debugTab: ReactNode;
+  debugCount: number;
+  debugOpen: number;
+  /** The sketch line the debugger is paused on. */
+  pausedLine: number | null;
 }
 
 interface View { x: number; y: number; k: number }
@@ -124,7 +130,7 @@ type Drag =
   | null;
 
 export default function Workbench(props: Props) {
-  const { project, update, running, seconds, live, flow, notes, voltageAt, onLearn, fitKey, canUndo, canRedo, onUndo, onRedo, onToast, onShortcuts, addRequest, guide, onOpenGuide, dark, serialTab, serialCount, recorder, simNow, onClearProbes, timeline, replaying, replayT } = props;
+  const { project, update, running, seconds, live, flow, notes, voltageAt, onLearn, fitKey, canUndo, canRedo, onUndo, onRedo, onToast, onShortcuts, addRequest, guide, onOpenGuide, dark, serialTab, serialCount, recorder, simNow, onClearProbes, timeline, replaying, replayT, debugTab, debugCount, debugOpen, pausedLine } = props;
   const { parts, wires } = project;
   const wrap = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -152,6 +158,7 @@ export default function Workbench(props: Props) {
   });
   const setDock = useCallback((d: DockState) => { setDockState(d); try { localStorage.setItem(DOCK_PREF, JSON.stringify(d)); } catch { /* ignore */ } }, []);
   const openDock = useCallback((tab: string) => setDockState(d => { const n = { ...d, open: true, tab }; try { localStorage.setItem(DOCK_PREF, JSON.stringify(n)); } catch { /* ignore */ } return n; }), []);
+  useEffect(() => { if (debugOpen) openDock('debug'); }, [debugOpen, openDock]);
   useEffect(() => { if (tool !== 'measure') setMeasure(null); }, [tool]);
   const [space, setSpace] = useState(false);
   const [mode, setMode] = useState<'2d' | '3d' | 'sch'>(() => { try { const m = localStorage.getItem(MODE_PREF); return m === '3d' || m === 'sch' ? m : '2d'; } catch { return '2d'; } });
@@ -191,7 +198,11 @@ export default function Workbench(props: Props) {
   }, [parts]);
 
   const nets = useMemo(() => buildNets(parts, wires), [parts, wires]);
-  const issues = useMemo(() => checkCircuit(project), [project]);
+  /** Invisible hit areas on every pin (hundreds on a breadboard), rebuilt only when parts move. */
+  const pinTargets = useMemo(() => [...pinMap].map(([r, p]) => <circle key={r} data-pin={r} cx={p.x} cy={p.y} r={5} fill="transparent" />), [pinMap]);
+  // Checked at low priority, so dragging a part never waits for the circuit check.
+  const checked = useDeferredValue(project);
+  const issues = useMemo(() => checkCircuit(checked), [checked]);
   const issueParts = useMemo(() => {
     const m = new Map<string, Issue['level']>();
     for (const i of issues) for (const id of i.parts) if (!m.has(id) || i.level === 'error') m.set(id, i.level);
@@ -869,6 +880,7 @@ export default function Workbench(props: Props) {
     { id: 'serial', label: 'Serial monitor', icon: <Terminal size={13} />, badge: <Count n={serialCount} />, content: serialTab },
     { id: 'probes', label: 'Probes', icon: <Crosshair size={13} />, badge: <Count n={probes.length} />, content: <ProbesPanel probes={probeRows} recorder={recorder} now={simNow} running={running} onRemove={removeProbe} onClear={onClearProbes} onFocus={focusProbe} /> },
     { id: 'problems', label: 'Problems', icon: <TriangleAlert size={13} />, badge: <Count n={problemCount} tone={issues.some(i => i.level === 'error') ? 'bad' : 'warn'} />, content: problemsView },
+    { id: 'debug', label: 'Debug', icon: <Bug size={13} />, badge: <Count n={debugCount} />, content: debugTab },
   ];
 
   // ---- outliner ----
@@ -1251,7 +1263,7 @@ export default function Workbench(props: Props) {
 
               {/* Pin targets sit on top so a wire can start anywhere */}
               <g data-noexport="" style={{ cursor: tool === 'probe' ? 'cell' : running ? 'help' : 'crosshair' }}>
-                {[...pinMap].map(([r, p]) => <circle key={r} data-pin={r} cx={p.x} cy={p.y} r={5} fill="transparent" />)}
+                {pinTargets}
               </g>
               <g data-noexport="">
                 {joined.map(r => { const pp = pinMap.get(r); return pp ? <circle key={r} cx={pp.x} cy={pp.y} r={4.6} style={{ fill: 'color-mix(in srgb, var(--canvas) 45%, transparent)', stroke: 'var(--fg)' }} strokeWidth={1.6} pointerEvents="none" /> : null; })}
@@ -1489,8 +1501,10 @@ export default function Workbench(props: Props) {
         {/* Status bar */}
         <div className="flex h-7 shrink-0 items-center gap-3 border-t border-line bg-surface px-3 text-[11.5px] text-fg-2">
           <span className="flex shrink-0 items-center gap-1.5 font-medium text-fg">
-            <span className={`h-1.5 w-1.5 rounded-full ${running ? 'pulse-dot bg-ok' : 'bg-fg-3'}`} aria-hidden="true" />
-            {replaying ? <>Replay <span className="font-mono text-fg-2 tabular-nums">{seconds.toFixed(1)} s</span></> : running ? <>Running <span className="font-mono text-fg-2 tabular-nums">{seconds.toFixed(1)} s</span></> : 'Ready'}
+            <span className={`h-1.5 w-1.5 rounded-full ${running && pausedLine !== null && !replaying ? 'bg-warn' : running ? 'pulse-dot bg-ok' : 'bg-fg-3'}`} aria-hidden="true" />
+            {replaying ? <>Replay <span className="font-mono text-fg-2 tabular-nums">{seconds.toFixed(1)} s</span></>
+              : running && pausedLine !== null ? <>Paused at line {pausedLine} <span className="font-mono text-fg-2 tabular-nums">{seconds.toFixed(1)} s</span></>
+              : running ? <>Running <span className="font-mono text-fg-2 tabular-nums">{seconds.toFixed(1)} s</span></> : 'Ready'}
           </span>
           <span className="hidden shrink-0 sm:inline">{board ? PARTS[board.type].name : 'No board'}{board ? ` · ${BOARDS[board.type as 'uno' | 'esp32'].vcc} V logic` : ''}</span>
           {problemCount > 0 && (

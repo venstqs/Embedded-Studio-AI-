@@ -191,6 +191,12 @@ const SHORTCUTS: [string, [string[], string][]][] = [
     [['Ctrl', 'F'], 'Find and replace'],
     [['Ctrl', 'Shift', 'I'], 'Tidy indentation'],
     [['Tab'], 'Indent'],
+    [['Ctrl', 'Space'], 'Suggest functions and names'],
+  ]],
+  ['Debugging', [
+    [['F9'], 'Breakpoint on this line (or click its number)'],
+    [['F8'], 'Pause, or continue from a breakpoint'],
+    [['F10'], 'Run one line'],
   ]],
 ];
 

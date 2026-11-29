@@ -158,8 +158,8 @@ export const CHALLENGES: Challenge[] = [
   {
     id: 'timer-1hz', title: '555 at one beat a second', level: 3,
     goal: 'Make the 555 blink the LED at 1 Hz (0.9 to 1.1 Hz), no code.',
-    brief: 'This 555 blinks about once every two seconds. Change its timing parts so it blinks once a second, with no microcontroller.',
-    hints: ['Period ≈ 0.693 × (R1 + 2 × R2) × C.', 'Now: 0.693 × (1 kΩ + 2 × 10 kΩ) × 100 µF ≈ 1.46 s. You need about 1 s.', 'Lower R2 to about 6.8 kΩ, or change C to 68 µF.'],
+    brief: 'This 555 blinks once every two seconds or so. Change its timing parts so it blinks once a second, with no microcontroller.',
+    hints: ['Period ≈ 0.693 × (R1 + 2 × R2) × C.', 'Now: 0.693 × (10 kΩ + 2 × 10 kΩ) × 100 µF ≈ 2.1 s. You need about 1 s.', 'Lower R2 to 2.2 kΩ, or change C to 47 µF.'],
     start: () => ({ ...starter('ne555'), name: 'Challenge: 555 at 1 Hz' }),
     check: c => {
       const hz = bestHz(c);

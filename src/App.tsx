@@ -5,12 +5,13 @@ import { PARTS, PART_ORDER, designators, isBoard, partValue } from './parts/cata
 import { ArtDefs } from './parts/PartArt';
 import { STARTERS } from './data/projects';
 import { Simulator } from './sim/simulator';
+import type { DebugInfo } from './sim/simulator';
+import type { DebugActions } from './views/Dock';
 import { CompileError, compile } from './sim/compiler';
 import { EMPTY_LOG, appendSerial } from './sim/serialLog';
 import type { SerialLog } from './sim/serialLog';
 import { CODE_THEMES, SPEEDS, getSettings, setSettings, useSettings } from './settings';
 import SettingsDialog from './views/SettingsDialog';
-import { SerialPanel } from './views/Dock';
 import { ProbeRecorder } from './sim/probes';
 import { SHARE_PREFIX, decodeProject, encodeProject } from './share';
 import { applyFaults, randomFault } from './sim/faults';
@@ -18,9 +19,7 @@ import { CHALLENGES, LiveMonitor, loadDone, saveDone } from './data/challenges';
 import type { Criterion } from './data/challenges';
 import type { SettingsSection } from './views/SettingsDialog';
 import { setBuzzer, unlockAudio } from './sim/audio';
-import Workbench from './views/Workbench';
 import type { Update } from './views/Workbench';
-import SidePanel from './views/SidePanel';
 import type { DockTab, Problem } from './views/SidePanel';
 import Home from './views/Home';
 import { CommandPalette, Dialog, GithubMark, Logo, Menu, ShortcutsDialog } from './views/ui';
@@ -28,6 +27,11 @@ import { XAVIERLABS } from './brand';
 import type { Command } from './views/ui';
 
 const Discover = lazy(() => import('./views/Discover'));
+// The build view (editor, workplane, dock) is its own download, so the front page opens faster.
+const Workbench = lazy(() => import('./views/Workbench'));
+const SidePanel = lazy(() => import('./views/SidePanel'));
+const SerialPanel = lazy(() => import('./views/Dock').then(m => ({ default: m.SerialPanel })));
+const DebugPanel = lazy(() => import('./views/Dock').then(m => ({ default: m.DebugPanel })));
 
 type ViewName = 'home' | 'build' | 'discover';
 type Theme = 'dark' | 'light';
@@ -155,6 +159,13 @@ export default function App() {
   const [seconds, setSeconds] = useState(0);
   const [notice, setNotice] = useState('');
   const sim = useRef<Simulator | null>(null);
+  // Debugger: breakpoints (sketch line numbers), the line it is paused on, and what it shows.
+  const [breakpoints, setBreakpoints] = useState<number[]>([]);
+  const [paused, setPaused] = useState<number | null>(null);
+  const [debugInfo, setDebugInfo] = useState<DebugInfo | null>(null);
+  const [debugOpen, setDebugOpen] = useState(0);
+  /** Set by Step and Continue so the next frame refreshes the debugger even if the line number repeats. */
+  const debugDirty = useRef(false);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -208,6 +219,8 @@ export default function App() {
     setFlow({});
     setNotes([]);
     setBuzzer(0);
+    setPaused(null);
+    setDebugInfo(null);
     update(p => (p.parts.some(x => x.props.pressed) ? { ...p, parts: p.parts.map(x => (x.props.pressed ? { ...x, props: { ...x.props, pressed: 0 } } : x)) } : p), { skip: true });
   }, [update]);
 
@@ -221,6 +234,9 @@ export default function App() {
     try {
       const run = applyFaults(project.parts, project.wires, project.faults);
       sim.current = new Simulator(run.parts, run.wires, project.code);
+      sim.current.setBreakpoints(breakpoints);
+      setPaused(null);
+      setDebugInfo(null);
       frames.current = [];
       monitor.current.clear();
       setReplay(null);
@@ -238,19 +254,26 @@ export default function App() {
   // The simulation clock: one step per animation frame.
   useEffect(() => {
     if (!running) return;
-    let raf = 0, last = performance.now(), shown = '', lastSecond = -1, tick = 0;
+    let raf = 0, last = performance.now(), shown = '', lastSecond = -1, tick = 0, lastPause: number | null = null;
     const frame = (now: number) => {
       const s = sim.current;
       if (!s) return;
       // Simulation speed scales simulated time; millis() and delay() stay in step with it.
       const f = s.step(Math.min(50, now - last) * getSettings().sim.speed);
       simMs.current = f.ms;
+      if (f.paused !== lastPause || debugDirty.current) {
+        // Hit a breakpoint, finished a step, or carried on: show where the sketch is and what it holds.
+        if (f.paused !== null && lastPause === null) { setDebugOpen(n => n + 1); setPanel(p => p ?? 'code'); }
+        lastPause = f.paused; debugDirty.current = false;
+        setPaused(f.paused); setDebugInfo(s.debug());
+      } else if (f.paused === null && tick % 8 === 0) setDebugInfo(s.debug());
       last = now;
       // Probes record every frame; the graph redraws a few times a second.
       const pr = probesRef.current;
+      tick++;
       if (pr.length) {
         for (const x of pr) recorder.current.push(x.id, f.ms, s.voltageAt(x.ref));
-        if (++tick % 3 === 0) setSimNow(f.ms);
+        if (tick % 3 === 0) setSimNow(f.ms);
       }
       // Recorded for replay and for checking challenges.
       frames.current.push({ t: f.ms, live: f.live, flow: f.wires });
@@ -270,6 +293,17 @@ export default function App() {
   }, [running, stop]);
 
   useEffect(() => { if (view !== 'build') stop(); }, [view, stop]);
+  useEffect(() => { sim.current?.setBreakpoints(breakpoints); }, [breakpoints]);
+  // Lines that no longer exist lose their breakpoints; another project starts with none.
+  const codeLines = project.code.split('\n').length;
+  useEffect(() => { setBreakpoints(b => (b.some(l => l > codeLines) ? b.filter(l => l <= codeLines) : b)); }, [codeLines]);
+  useEffect(() => { setBreakpoints([]); }, [currentId]);
+  const toggleBreakpoint = useCallback((line: number) => setBreakpoints(b => (b.includes(line) ? b.filter(x => x !== line) : [...b, line].sort((x, y) => x - y))), []);
+  const debugActions: DebugActions = {
+    onContinue: () => { sim.current?.resume(); debugDirty.current = true; },
+    onStep: () => { sim.current?.stepLine(); debugDirty.current = true; },
+    onPause: () => { sim.current?.pause(); debugDirty.current = true; },
+  };
 
   // Pressing a button or moving a slider while running changes the circuit.
   useEffect(() => { if (!running) return; const run = applyFaults(project.parts, project.wires, project.faults); sim.current?.setCircuit(run.parts, run.wires); }, [running, project.parts, project.wires, project.faults]);
@@ -480,8 +514,8 @@ export default function App() {
   const togglePanel = () => setPanel(p => (p ? null : 'code'));
 
   // Global shortcuts. Ctrl+K and Ctrl+Enter work everywhere, even in the code editor.
-  const keys = useRef({ toggle: () => {}, undo, redo });
-  keys.current = { toggle: () => (running ? stop() : start()), undo, redo };
+  const keys = useRef({ toggle: () => {}, undo, redo, debug: debugActions, paused: false });
+  keys.current = { toggle: () => (running ? stop() : start()), undo, redo, debug: debugActions, paused: paused !== null };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = !!(e.target as HTMLElement).closest('input,textarea,select,[contenteditable]');
@@ -489,6 +523,13 @@ export default function App() {
       if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette(p => !p); return; }
       if (mod && e.key === ',') { e.preventDefault(); setSettingsOpen(x => (x ? null : 'editor')); return; }
       if (!mod && e.key === '?' && !typing) { e.preventDefault(); setShortcuts(true); return; }
+      if (view === 'build' && running && (e.key === 'F8' || e.key === 'F10')) {
+        e.preventDefault();
+        const k = keys.current;
+        if (e.key === 'F8') (k.paused ? k.debug.onContinue : k.debug.onPause)();
+        else if (k.paused) k.debug.onStep();
+        return;
+      }
       if (view !== 'build' || !mod) return;
       if (e.key === 'Enter') { e.preventDefault(); keys.current.toggle(); return; }
       if (typing || running) return;
@@ -652,6 +693,7 @@ export default function App() {
         {view === 'build' && (
           <div className="flex h-full min-h-0 flex-col lg:flex-row">
             <div className="min-h-0 min-w-0 flex-1">
+              <Suspense fallback={<p className="grid h-full place-items-center text-fg-3">Opening the lab…</p>}>
               <Workbench dark={theme === 'dark'} project={project} update={update} running={running || !!replay} seconds={frame ? frame.t / 1000 : seconds}
                 live={frame ? frame.live : live} flow={frame ? frame.flow : flow} notes={notes} timeline={timeline} replaying={!!replay} replayT={frame?.t ?? 0}
                 voltageAt={r => sim.current?.voltageAt(r) ?? 0} fitKey={fitKey}
@@ -662,7 +704,11 @@ export default function App() {
                 onOpenGuide={() => setPanel('guide')}
                 serialTab={<SerialPanel code={project.code} running={running} serial={serial} onClear={() => setSerial(EMPTY_LOG)} onSend={sendSerial} onToast={text => setToast({ text })} />}
                 serialCount={serial.lines.length}
-                recorder={recorder.current} simNow={simNow} onClearProbes={() => { recorder.current.clear(); setSimNow(t => t + 1e-9); }} />
+                recorder={recorder.current} simNow={simNow} onClearProbes={() => { recorder.current.clear(); setSimNow(t => t + 1e-9); }}
+                debugCount={breakpoints.length} debugOpen={debugOpen} pausedLine={paused}
+                debugTab={<DebugPanel running={running} info={debugInfo} breakpoints={breakpoints} actions={debugActions}
+                  onClearBreakpoints={() => setBreakpoints([])} onShowLine={() => setPanel('code')} />} />
+              </Suspense>
             </div>
             {panel && (
               <>
@@ -674,13 +720,16 @@ export default function App() {
                   <span className="absolute inset-y-0 -left-1 w-2 transition-colors group-hover:bg-fg/15 group-focus-visible:bg-fg/25" />
                 </div>
                 <div className="h-[46%] shrink-0 border-t border-line lg:h-auto lg:w-[var(--pw)] lg:border-t-0" style={{ '--pw': `${panelW}px` } as React.CSSProperties}>
+                  <Suspense fallback={<div className="h-full bg-surface" />}>
                   <SidePanel tab={panel} setTab={setPanel} project={project} setCode={code => { update(p => ({ ...p, code }), { key: 'code' }); setProblem(null); }}
                     running={running} boardName={board ? PARTS[board.type].name : null} problem={problem}
                     onVerify={verify} onSettings={sec => setSettingsOpen((sec as SettingsSection | undefined) ?? 'editor')} onToast={text => setToast({ text })} notes={notes} onClose={() => setPanel(null)}
                     starter={starter} tipsDone={tipsDone} onToggleTip={i => setTipsDone(d => (d.includes(i) ? d.filter(x => x !== i) : [...d, i]))}
                     onExplore={explore}
                     challenge={challenge ? { c: challenge, crit, done: done.includes(challenge.id), next: nextChallenge } : undefined}
-                    onNextChallenge={openChallenge} codeLocked={!!project.lesson?.lockCode} />
+                    onNextChallenge={openChallenge} codeLocked={!!project.lesson?.lockCode}
+                    breakpoints={breakpoints} onToggleBreakpoint={toggleBreakpoint} pausedLine={paused} debug={running && sim.current?.hasSketch ? debugActions : null} />
+                  </Suspense>
                 </div>
               </>
             )}

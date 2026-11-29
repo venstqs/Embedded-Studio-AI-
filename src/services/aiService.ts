@@ -1,4 +1,3 @@
-import { GoogleGenerativeAI } from '@google/generative-ai';
 import type { Note, Project } from '../types';
 import { PARTS } from '../parts/catalog';
 
@@ -61,6 +60,8 @@ ${project.code}
 \`\`\``;
 
   if (s.provider === 'gemini') {
+    // The SDK is only downloaded the first time someone asks the tutor through Gemini.
+    const { GoogleGenerativeAI } = await import('@google/generative-ai');
     const model = new GoogleGenerativeAI(s.geminiKey).getGenerativeModel({ model: s.geminiModel, systemInstruction: system });
     const result = await model.generateContent(question);
     return result.response.text();

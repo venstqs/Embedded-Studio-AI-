@@ -297,7 +297,11 @@ class Parser {
     while (this.t.k !== 'eof') out.push(this.topLevel());
     if (!this.funcs.has('setup')) throw new CompileError('Your sketch needs a setup() function. It runs once when the board starts.', 1);
     if (!this.funcs.has('loop')) throw new CompileError('Your sketch needs a loop() function. It runs again and again after setup().', 1);
-    return `"use strict";\n${this.hoisted.join('\n')}\n${out.join('\n')}\nreturn { setup: $setup, loop: $loop };`;
+    // Global variables the debugger can watch while the sketch runs (objects like Servo are left out).
+    const watch = [...this.scopes[0].entries()]
+      .filter(([, v]) => !METHODS[v.t.replace(/\[\]/g, '')])
+      .map(([name, v]) => `[${JSON.stringify(name)},${JSON.stringify(v.t)},()=>${v.js}]`);
+    return `"use strict";\n${this.hoisted.join('\n')}\n${out.join('\n')}\nreturn { setup: $setup, loop: $loop, vars: [${watch.join(',')}] };`;
   }
 
   private skipBalanced(open: string, close: string) {
@@ -462,7 +466,18 @@ class Parser {
     return e.js;
   }
 
+  /**
+   * One statement, led by a line marker. The marker costs one flag check while no
+   * breakpoint is set; with breakpoints or stepping on, it can pause the sketch here.
+   */
   private statement(): string {
+    const tok = this.t;
+    if (tok.k === 'p' && (tok.v === '{' || tok.v === ';')) return this.statementCore();
+    const js = this.statementCore();
+    return js ? `if(rt.dbg&&rt.brk(${tok.line}))yield;${js}` : js;
+  }
+
+  private statementCore(): string {
     const tok = this.t;
     if (tok.k === 'p' && tok.v === '{') return this.block();
     if (tok.k === 'p' && tok.v === ';') { this.i++; return ';'; }
@@ -473,7 +488,7 @@ class Parser {
           this.i++;
           const c = this.cond('if');
           const a = this.scoped(() => this.statement());
-          const b = this.eat('else') ? `else ${this.scoped(() => this.statement())}` : '';
+          const b = this.eat('else') ? `else{${this.scoped(() => this.statement())}}` : '';
           return `if(${c}){${a}}${b}`;
         }
         case 'while': {
@@ -800,6 +815,8 @@ class Parser {
 export interface Sketch {
   setup: () => Generator<void, void, void>;
   loop: () => Generator<void, void, void>;
+  /** Global variables: name, type, and a getter for the current value. */
+  vars: [string, string, () => unknown][];
 }
 
 /** Compiles a sketch. Throws CompileError with a line number when the code is wrong. */

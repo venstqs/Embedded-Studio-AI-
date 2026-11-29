@@ -3,6 +3,7 @@ import { ref } from '../parts/catalog.ts';
 import { Circuit } from './circuit.ts';
 import type { Drive } from './circuit.ts';
 import { compile } from './compiler.ts';
+import type { Sketch } from './compiler.ts';
 import { Runtime } from './runtime.ts';
 import type { BoardIO } from './runtime.ts';
 
@@ -16,6 +17,30 @@ export interface Frame {
   error: string | null;
   /** Current in each wire, amps, positive from the wire's first end to its second. */
   wires: Record<string, number>;
+  /** The sketch line the debugger is paused on, or null while it runs. */
+  paused: number | null;
+}
+
+/** What the debugger shows: the sketch's global variables and every pin it has touched. */
+export interface DebugInfo {
+  paused: number | null;
+  line: number;
+  vars: { name: string; type: string; value: string }[];
+  pins: { pin: string; mode: 'INPUT' | 'OUTPUT' | 'INPUT_PULLUP'; level: 0 | 1; pwm: number | null; volts: number; extra: string | null }[];
+}
+
+/** A value as the sketch would print it. */
+function show(v: unknown, t: string): string {
+  if (Array.isArray(v)) {
+    const inner = t.replace(/\[\]$/, '');
+    return `{${v.slice(0, 8).map(x => show(x, inner)).join(', ')}${v.length > 8 ? `, … ${v.length} items` : ''}}`;
+  }
+  if (t === 'String') return JSON.stringify(String(v));
+  if (t === 'bool') return v ? 'true' : 'false';
+  if (t === 'char') { const n = Number(v); return n >= 32 && n < 127 ? `'${String.fromCharCode(n)}'` : String(n); }
+  const n = Number(v);
+  if (t === 'float') return Number.isFinite(n) ? String(+n.toFixed(4)) : String(n);
+  return String(Math.trunc(n));
 }
 
 interface Sample { t: number; lo: number; hi: number }
@@ -31,6 +56,7 @@ export class Simulator {
   private circuit: Circuit;
   private parts: Part[];
   private rt: Runtime | null = null;
+  private sketch: Sketch | null = null;
   private gen: Generator<void, void, void> | null = null;
   private stale = true;
   private error: string | null = null;
@@ -63,8 +89,9 @@ export class Simulator {
       echoCm: n => { io.voltage(n); return this.circuit.echoCm(n); },
     };
     const rt = new Runtime(io);
-    const sketch = build(rt);
+    const sketch = build(rt) as Sketch;
     this.rt = rt;
+    this.sketch = sketch;
     this.gen = (function* () {
       yield* sketch.setup();
       for (;;) { yield* sketch.loop(); if (rt.tick()) yield; }
@@ -103,29 +130,64 @@ export class Simulator {
 
   send(text: string) { if (this.rt) this.rt.serialIn += text; }
 
+  // ---- debugger ----
+  setBreakpoints(lines: number[]) { if (this.rt) { this.rt.breakpoints = new Set(lines); this.rt.syncDebug(); } }
+  /** Carry on from a breakpoint. */
+  resume() { if (this.rt) { this.rt.paused = null; this.rt.syncDebug(); } }
+  /** Run one statement, then pause again. */
+  stepLine() { if (this.rt) { this.rt.stepping = true; this.rt.paused = null; this.rt.syncDebug(); } }
+  /** Pause at the next statement the sketch reaches. */
+  pause() { if (this.rt && this.rt.paused === null) { this.rt.stepping = true; this.rt.syncDebug(); } }
+  get paused() { return this.rt?.paused ?? null; }
+
+  debug(): DebugInfo | null {
+    const rt = this.rt, info = this.circuit.info, board = this.circuit.board;
+    if (!rt || !info || !board) return null;
+    const vars = (this.sketch?.vars ?? []).map(([name, type, get]) => {
+      let value: string;
+      try { value = show(get(), type); } catch { value = '—'; }
+      return { name, type, value };
+    });
+    const MODES = ['INPUT', 'OUTPUT', 'INPUT_PULLUP'] as const;
+    const pins = [...rt.pins].sort((a, b) => a[0] - b[0]).map(([n, p]) => {
+      const id = info.pinId(n);
+      const servo = rt.servos.get(n), tone = rt.tones.get(n);
+      return {
+        pin: id ?? String(n), mode: MODES[p.mode], level: p.level, pwm: p.pwm,
+        volts: id ? this.circuit.voltageAt(ref(board.id, id)) : 0,
+        extra: tone ? `tone ${Math.round(tone.hz)} Hz` : servo !== undefined ? `servo ${Math.round(servo)}°` : null,
+      };
+    });
+    return { paused: rt.paused, line: rt.line, vars, pins };
+  }
+
   voltageAt(r: string) { return this.circuit.voltageAt(r); }
 
   step(dtMs: number): Frame {
     const rt = this.rt;
     let serial = '';
-    if (rt && this.gen && !this.error) {
+    // Paused at a breakpoint: time stands still for the sketch and the circuit alike.
+    const frozen = rt !== null && rt.paused !== null;
+    if (rt && this.gen && !this.error && !frozen) {
       rt.beginFrame(dtMs * 1000);
       try {
-        while (rt.us < rt.frameEnd) if (this.gen.next().done) break;
+        while (rt.us < rt.frameEnd && rt.paused === null) if (this.gen.next().done) break;
       } catch (e) {
         const msg = (e as Error).message ?? String(e);
         this.error = /call stack/i.test(msg) ? 'A function keeps calling itself without stopping (infinite recursion).' : msg;
       }
-      rt.endFrame(dtMs * 1000);
+      if (rt.paused !== null) { rt.frameEnd = rt.us; rt.endFrame(0); } else rt.endFrame(dtMs * 1000);
       serial = rt.serialOut;
       rt.serialOut = '';
     }
-    this.clock += dtMs;
-    // Capacitors and 555 timers move through time in small steps so charging curves and thresholds stay crisp.
-    const drives = this.drives(true);
-    const steps = this.circuit.hasTimers ? 16 : this.circuit.hasCapacitors ? 4 : 1;
-    for (let s = 0; s < steps; s++) this.circuit.solve(drives, dtMs / 1000 / steps, true);
-    this.stale = true;
+    if (!frozen) {
+      this.clock += dtMs;
+      // Capacitors and 555 timers move through time in small steps so charging curves and thresholds stay crisp.
+      const drives = this.drives(true);
+      const steps = this.circuit.hasTimers ? 16 : this.circuit.hasCapacitors ? 4 : 1;
+      for (let s = 0; s < steps; s++) this.circuit.solve(drives, dtMs / 1000 / steps, true);
+      this.stale = true;
+    }
 
     const live = this.circuit.live(rt);
     const now = rt ? rt.us / 1000 : this.clock;
@@ -134,7 +196,7 @@ export class Simulator {
     for (const l of Object.values(live)) if (l.hz) hz = l.hz;
     const wires = this.circuit.wireCurrents();
     for (const k in wires) wires[k] = Math.round(wires[k] * 1e5) / 1e5;
-    return { live, notes: this.circuit.notes, serial, ms: rt ? rt.millis() : Math.floor(this.clock), hz, error: this.error, wires };
+    return { live, notes: this.circuit.notes, serial, ms: rt ? rt.millis() : Math.floor(this.clock), hz, error: this.error, wires, paused: rt?.paused ?? null };
   }
 
   /**

@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
-  Activity, ArrowRight, ArrowUpRight, Box, Cable, CircleAlert, Clock, Code, Cpu, Gauge, Info, Layers, MousePointer2, Play, Plus, Rotate3d,
+  Activity, ArrowRight, ArrowUpRight, Box, Cable, CircleAlert, Clock, Code, Info, Layers, MousePointer2, Play, Plus,
   ShieldCheck, Terminal, Trash2, TriangleAlert, Trophy, Zap, Check,
 } from 'lucide-react';
 import { GithubMark, Logo } from './ui';
@@ -65,83 +65,64 @@ function CircuitPreview({ project, live }: { project: Project; live?: Record<str
 
 const dots = { backgroundImage: 'radial-gradient(circle, var(--grid) 1px, transparent 1.3px)', backgroundSize: '16px 16px' };
 
-/** Flowing signal lines behind the hero, the same motif as the XavierLabs site. */
-function WaveField({ className = '' }: { className?: string }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const c = ref.current!;
-    const ctx = c.getContext('2d');
-    if (!ctx) return;
-    let raf = 0, t = 0, w = 0, h = 0, fg = '#fff';
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const readColor = () => { fg = getComputedStyle(document.documentElement).getPropertyValue('--fg').trim() || '#fff'; };
-    const draw = () => {
-      ctx.clearRect(0, 0, w, h);
-      ctx.strokeStyle = fg;
-      ctx.lineWidth = 1;
-      const N = 36;
-      for (let k = 0; k < N; k++) {
-        ctx.globalAlpha = 0.03 + 0.12 * Math.sin((Math.PI * k) / N) ** 2;
-        ctx.beginPath();
-        for (let x = 0; x <= w + 8; x += 8) {
-          const u = x / w;
-          const y = h * 0.7 - u * h * 0.42
-            + Math.sin(u * 5.2 + t * 0.55 + k * 0.11) * h * 0.08 * (0.35 + u)
-            + Math.sin(u * 2.1 - t * 0.3 + k * 0.05) * h * 0.05
-            + (k - N / 2) * h * 0.0055 * (1 + u * 2.2);
-          if (x) ctx.lineTo(x, y); else ctx.moveTo(x, y);
-        }
-        ctx.stroke();
-      }
-      ctx.globalAlpha = 1;
-    };
-    const resize = () => {
-      const r = c.getBoundingClientRect();
-      w = r.width; h = r.height;
-      c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      draw();
-    };
-    const loop = () => { t += 0.016; draw(); raf = requestAnimationFrame(loop); };
-    readColor();
-    const ro = new ResizeObserver(resize);
-    ro.observe(c);
-    resize();
-    // Only animate while on screen.
-    const io = new IntersectionObserver(([e]) => { cancelAnimationFrame(raf); if (e.isIntersecting && !still()) raf = requestAnimationFrame(loop); });
-    io.observe(c);
-    const mo = new MutationObserver(() => { readColor(); draw(); });
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-    return () => { cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); mo.disconnect(); };
-  }, []);
-  return <canvas ref={ref} aria-hidden="true" className={`pointer-events-none absolute inset-0 h-full w-full ${className}`}
-    style={{ maskImage: 'linear-gradient(to bottom, transparent, #000 18%, #000 72%, transparent)', WebkitMaskImage: 'linear-gradient(to bottom, transparent, #000 18%, #000 72%, transparent)' }} />;
+/**
+ * A faint circuit board behind the hero: copper traces with 45° bends,
+ * vias and pads on a millimetre grid. Generated once from a fixed seed and
+ * never animated, so it costs nothing after the first paint.
+ */
+function rng(seed: number) {
+  return () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
+const TRACES = (() => {
+  const r = rng(7), G = 24, W = 1440, H = 760;
+  const paths: string[] = [], vias: [number, number][] = [], pads: [number, number][] = [];
+  const dirs = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+  for (let n = 0; n < 34; n++) {
+    let x = Math.round((r() * W) / G) * G, y = Math.round((r() * H) / G) * G;
+    // Keep the middle, where the headline sits, mostly clear.
+    if (Math.abs(x - W / 2) < 300 && y < 420 && r() < 0.8) x = r() < 0.5 ? x - 360 : x + 360;
+    let d = Math.floor(r() * 4);
+    let path = `M${x} ${y}`;
+    pads.push([x, y]);
+    const segs = 2 + Math.floor(r() * 3);
+    for (let k = 0; k < segs; k++) {
+      const len = (2 + Math.floor(r() * 7)) * G;
+      const [dx, dy] = dirs[d];
+      x += dx * len; y += dy * len;
+      path += `L${x} ${y}`;
+      if (k < segs - 1) {
+        // A 45° chamfer into the next direction, the way PCB tools route.
+        const nd = (d + (r() < 0.5 ? 1 : 3)) % 4;
+        const [ex, ey] = dirs[nd];
+        x += (dx + ex) * (G / 2); y += (dy + ey) * (G / 2);
+        path += `L${x} ${y}`;
+        d = nd;
+      }
+    }
+    paths.push(path);
+    vias.push([x, y]);
+  }
+  return { paths, vias, pads };
+})();
 
-/** "Build a [blinking LED]" with the last words typed in and out, like the XavierLabs site. */
-const WORDS = ['blinking LED', '555 timer', 'parking sensor', 'weather station', 'traffic light', 'motor controller', 'night light'];
-function Typer() {
-  const [i, setI] = useState(0);
-  const [n, setN] = useState(WORDS[0].length);
-  const [del, setDel] = useState(false);
-  useEffect(() => {
-    if (still()) return;
-    const word = WORDS[i];
-    const t = setTimeout(() => {
-      if (!del) { if (n < word.length) setN(n + 1); else setDel(true); }
-      else if (n > 0) setN(n - 1);
-      else { setDel(false); setI((i + 1) % WORDS.length); }
-    }, !del && n === WORDS[i].length ? 1700 : del ? 32 : 65);
-    return () => clearTimeout(t);
-  }, [i, n, del]);
+function CircuitTraces({ className = '' }: { className?: string }) {
   return (
-    <p className="mt-6 flex flex-wrap items-center gap-2.5 text-[19px] font-medium tracking-tight text-fg-2" aria-label="Build a circuit">
-      Build a
-      <span className="inline-flex h-10 items-center rounded-lg bg-inverse px-3.5 font-medium text-on-inverse shadow-lg">
-        {WORDS[i].slice(0, n)}
-        <span className="type-caret ml-0.5 inline-block h-5 w-[2px] bg-current" aria-hidden="true" />
-      </span>
-    </p>
+    <svg aria-hidden="true" className={`pointer-events-none absolute inset-0 h-full w-full ${className}`} viewBox="0 0 1440 760" preserveAspectRatio="xMidYMid slice"
+      style={{ maskImage: 'radial-gradient(ellipse 70% 65% at 50% 38%, transparent 30%, #000 75%)', WebkitMaskImage: 'radial-gradient(ellipse 70% 65% at 50% 38%, transparent 30%, #000 75%)' }}>
+      <defs>
+        <pattern id="xl-mm" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" style={{ stroke: 'var(--line)' }} strokeWidth={0.6} /></pattern>
+      </defs>
+      <rect width="1440" height="760" fill="url(#xl-mm)" opacity={0.7} />
+      <g fill="none" style={{ stroke: 'var(--fg)' }} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" opacity={0.09}>
+        {TRACES.paths.map((d, i) => <path key={i} d={d} />)}
+      </g>
+      <g style={{ fill: 'var(--fg)' }} opacity={0.14}>
+        {TRACES.pads.map(([x, y], i) => <rect key={i} x={x - 5} y={y - 5} width={10} height={10} rx={2} />)}
+      </g>
+      <g style={{ stroke: 'var(--fg)', fill: 'var(--app)' }} strokeWidth={2} opacity={0.16}>
+        {TRACES.vias.map(([x, y], i) => <circle key={i} cx={x} cy={y} r={5} />)}
+      </g>
+    </svg>
   );
 }
 
@@ -178,6 +159,14 @@ const BLINK_CODE = [
 function Showcase({ dark }: { dark: boolean }) {
   const project = useMemo(() => STARTERS[0].build(), []);
   const [tab, setTab] = useState<'3d' | '2d' | 'code'>('3d');
+  // The 3D bench (three.js, models, shadows) waits until the page has painted and the browser is idle.
+  const [idle, setIdle] = useState(false);
+  useEffect(() => {
+    const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (id: number) => void };
+    if (w.requestIdleCallback) { const id = w.requestIdleCallback(() => setIdle(true), { timeout: 1500 }); return () => w.cancelIdleCallback?.(id); }
+    const t = setTimeout(() => setIdle(true), 600);
+    return () => clearTimeout(t);
+  }, []);
   const [on, setOn] = useState(true);
   useEffect(() => {
     if (still()) return;
@@ -201,9 +190,10 @@ function Showcase({ dark }: { dark: boolean }) {
           ))}
         </div>
       </div>
-      <div className="relative aspect-[16/10] bg-canvas">
-        {tab === '3d' && (
-          <Suspense fallback={<div className="absolute inset-0 grid place-items-center text-[12.5px] text-fg-3">Building the bench…</div>}>
+      <div className="relative aspect-[16/10] bg-canvas sm:aspect-[16/8]">
+        {tab === '3d' && !idle && <div className="absolute inset-0 p-6" style={dots}><CircuitPreview project={project} live={live} /></div>}
+        {tab === '3d' && idle && (
+          <Suspense fallback={<div className="absolute inset-0 p-6" style={dots}><CircuitPreview project={project} live={live} /></div>}>
             <Bench3D parts={project.parts} wires={project.wires} live={live} running flow={{}} dark={dark} selected={[]} preset={preset}
               onSelect={noop} onPress={noop} onToggle={noop} autoRotate zoom={1.7} />
           </Suspense>
@@ -233,39 +223,70 @@ function Showcase({ dark }: { dark: boolean }) {
   );
 }
 
-const MARQUEE: [ReactNode, string][] = [
-  [<Rotate3d key="a" size={13} />, '2D and 3D build views'], [<Activity key="b" size={13} />, 'Oscilloscope'], [<Gauge key="c" size={13} />, 'Multimeter'],
-  [<Cpu key="d" size={13} />, 'Arduino Uno'], [<Cpu key="e" size={13} />, 'ESP32'], [<Zap key="f" size={13} />, 'Live current flow'], [<Layers key="g" size={13} />, '555 timer'],
-  [<ShieldCheck key="h" size={13} />, 'Circuit check'], [<Code key="i" size={13} />, 'Real Arduino code'], [<Terminal key="j" size={13} />, 'Serial monitor and plotter'],
-  [<Cable key="k" size={13} />, 'SPICE netlist export'], [<MousePointer2 key="l" size={13} />, 'CAD-style editing'], [<Box key="m" size={13} />, 'Every part in 3D'],
+const SPECS: [string, string, string][] = [
+  ['Simulation', 'Nodal solver', 'Every voltage and current, 60 times a second'],
+  ['Views', 'Breadboard · Schematic · 3D', 'One circuit, always in sync'],
+  ['Instruments', 'Scope · Meter · Logic analyzer', 'Probe any pin while it runs'],
+  ['Code', 'Arduino C++', 'Uno and ESP32, with a serial monitor'],
+  ['Export', 'SPICE · Gerber · SVG', 'From a lesson to a real board'],
 ];
 
-function Marquee() {
-  const row = MARQUEE.map(([icon, label]) => (
-    <span key={label} className="flex h-9 shrink-0 items-center gap-2 rounded-full border border-line-2 px-4 text-[12.5px] font-medium whitespace-nowrap text-fg-2">
-      <span className="text-fg-3">{icon}</span>{label}
-    </span>
-  ));
+/** The spec strip under the hero, laid out like the first table of a datasheet. */
+function SpecSheet() {
   return (
-    <div className="marquee-mask relative overflow-hidden border-y border-line py-4" aria-label="Features">
-      <div className="marquee flex w-max gap-3">{row}{row.map(r => <span key={`b-${r.key}`} aria-hidden="true" className="contents">{r}</span>)}</div>
+    <div className="mx-auto max-w-[1240px] px-5 sm:px-10">
+      <dl className="grid overflow-hidden rounded-xl border border-line bg-surface sm:grid-cols-2 lg:grid-cols-5">
+        {SPECS.map(([k, v, note], i) => (
+          <div key={k} className={`px-5 py-4 ${i ? 'border-t border-line sm:border-t-0 lg:border-l' : ''} ${i === 2 ? 'sm:border-t lg:border-t-0' : ''} ${i % 2 ? 'sm:border-l' : ''}`}>
+            <dt className="font-mono text-[10.5px] tracking-[0.08em] text-fg-3 uppercase">{k}</dt>
+            <dd className="mt-1.5 text-[14px] font-semibold tracking-tight">{v}</dd>
+            <dd className="mt-0.5 text-[12px] text-fg-3">{note}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+/** A small hand-drawn schematic of a battery, resistor and LED loop. */
+function MiniSchematic() {
+  const S = { stroke: 'var(--fg)', fill: 'none', strokeWidth: 1.6, strokeLinejoin: 'round' as const, strokeLinecap: 'round' as const };
+  return (
+    <svg viewBox="0 0 240 150" className="h-full w-full" aria-hidden="true">
+      <path d="M40 30H95M145 30H200V60M200 92V120H40V87M40 63V30" {...S} />
+      <path d="M95 30L99 22L107 38L115 22L123 38L131 22L139 38L145 30" {...S} />
+      <path d="M190 60H210M200 60V62L191 76H209L200 62M190 76H210" {...S} />
+      <path d="M200 76V92M207 64L215 56M211 70L219 62" {...S} strokeWidth={1.2} />
+      <path d="M28 63H52M34 70H46M28 77H52M34 84H46" {...S} />
+      <text x={120} y={16} textAnchor="middle" style={{ fontSize: 9, fontFamily: '"Geist Mono", monospace', fill: 'var(--fg-2)' }}>R1 220 Ω</text>
+      <text x={218} y={84} style={{ fontSize: 9, fontFamily: '"Geist Mono", monospace', fill: 'var(--fg-2)' }}>LED1</text>
+      <text x={6} y={60} style={{ fontSize: 9, fontFamily: '"Geist Mono", monospace', fill: 'var(--fg-2)' }}>9 V</text>
+      <circle cx={200} cy={120} r={2.6} style={{ fill: 'var(--fg)' }} />
+    </svg>
+  );
+}
+
+/** A probe graph: one digital pin and one charging capacitor. */
+function ProbeGraph() {
+  return (
+    <div className="mx-5 mb-5 overflow-hidden rounded-lg border border-line p-3" style={{ background: 'var(--code-bg)' }}>
+      <svg viewBox="0 0 400 120" className="h-36 w-full" aria-hidden="true">
+        {[30, 60, 90].map(y => <line key={y} x1={0} x2={400} y1={y} y2={y} style={{ stroke: 'var(--line)' }} strokeWidth={0.8} />)}
+        <path d="M0 100H40V20H100V100H160V20H220V100H280V20H340V100H400" fill="none" stroke="#22d3ee" strokeWidth={2} />
+        <path d="M0 100C30 100 40 40 100 34S150 96 160 98S200 40 220 36S270 96 280 98S330 40 340 36S390 94 400 98" fill="none" stroke="#f5c518" strokeWidth={2} />
+        <line x1={160} x2={160} y1={0} y2={120} style={{ stroke: 'var(--fg-2)' }} strokeDasharray="4 4" />
+        <line x1={280} x2={280} y1={0} y2={120} style={{ stroke: 'var(--fg-2)' }} strokeDasharray="4 4" />
+      </svg>
+      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-fg-2">
+        <span><span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-[#22d3ee]" />P1 OUT · 0.48 Hz · 67%</span>
+        <span><span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-[#f5c518]" />P2 C1 · 3.0–6.0 V</span>
+        <span className="text-fg-3">A→B 2.08 s</span>
+      </div>
     </div>
   );
 }
 
 // ---------- Bento visuals ----------
-
-function IsoBoard({ project }: { project: Project }) {
-  return (
-    <div className="relative grid h-full grid-cols-[1fr_auto_1fr] items-center gap-3 p-6">
-      <div className="aspect-[4/3] rounded-lg border border-line bg-canvas p-3" style={dots}><CircuitPreview project={project} /></div>
-      <span className="grid h-9 w-9 place-items-center rounded-full border border-line-2 bg-surface text-fg-2"><ArrowRight size={15} /></span>
-      <div className="iso-wrap">
-        <div className="iso aspect-[4/3] rounded-lg border border-line-2 bg-canvas p-3 shadow-2xl" style={dots}><CircuitPreview project={project} /></div>
-      </div>
-    </div>
-  );
-}
 
 function ScopeScreen() {
   const wave = Array.from({ length: 14 }, (_, i) => `${i * 40},${i % 2 ? 22 : 62} ${i * 40 + 40},${i % 2 ? 22 : 62}`).join(' ');
@@ -455,49 +476,35 @@ export default function Home({ saved, currentId, dark, challengesDone, onChallen
     <div className="scroll h-full overflow-auto">
       {/* ---------- Hero ---------- */}
       <section className="relative overflow-hidden">
-        <WaveField />
-        <div className="relative mx-auto grid max-w-[1240px] items-center gap-12 px-5 pt-14 pb-16 sm:px-10 lg:grid-cols-[1.08fr_1fr] lg:pt-20 lg:pb-24">
+        <CircuitTraces />
+        <div className="relative mx-auto max-w-[1240px] px-5 pt-16 pb-10 text-center sm:px-10 lg:pt-24">
           <div className="hero-in">
-            <a href={XAVIERLABS.site} target="_blank" rel="noreferrer" className="group inline-flex h-8 items-center gap-2 rounded-full border border-line-2 bg-surface/60 pr-3 pl-1 text-[12px] font-medium text-fg-2 backdrop-blur hover:text-fg">
-              <span className="grid h-6 w-6 place-items-center rounded-full bg-inverse text-on-inverse"><Logo size={12} /></span>
-              XavierLabs IDE
-              <span className="hidden text-fg-3 sm:inline">·</span>
-              <span className="hidden text-fg-3 group-hover:text-fg-2 sm:inline">electronics lab in the browser</span>
-              <ArrowUpRight size={12} className="text-fg-3" />
-            </a>
-            <h1 className="mt-6 text-[44px] leading-[0.98] font-semibold tracking-[-0.045em] sm:text-[60px] xl:text-[68px]">
-              Learn electronics<br />by building it.
-            </h1>
-            <Typer />
-            <p className="mt-6 max-w-[470px] text-[16px] leading-relaxed text-fg-2">
-              Wire real parts on a breadboard, write Arduino code and watch current flow. Then flip to 3D and see the same circuit built on your bench. Nothing ever burns out.
+            <p className="inline-flex items-center gap-2 rounded-md border border-line-2 bg-surface px-2.5 py-1 font-mono text-[11px] tracking-[0.08em] text-fg-2 uppercase">
+              <span className="h-1.5 w-1.5 rounded-full bg-ok" aria-hidden="true" />XavierLabs IDE<span className="hidden sm:inline"> · free · runs in your browser</span>
             </p>
-            <div className="mt-8 flex flex-wrap items-center gap-2">
-              <button className="btn btn-primary btn-lg" onClick={() => onOpen('blink')}>Start building <ArrowRight size={16} aria-hidden="true" /></button>
-              <button className="btn btn-lg bg-surface/60 backdrop-blur" onClick={onDiscover}><Box size={16} aria-hidden="true" /> Explore parts in 3D</button>
+            <h1 className="mx-auto mt-6 max-w-[880px] text-[42px] leading-[1.02] font-semibold tracking-[-0.04em] sm:text-[60px] xl:text-[68px]">
+              Build real circuits.<br /><span className="text-fg-2">Watch them run.</span>
+            </h1>
+            <p className="mx-auto mt-6 max-w-[620px] text-[16px] leading-relaxed text-fg-2">
+              A complete electronics bench: breadboard, schematic and 3D views of one live simulation, with Arduino code, test instruments and challenges that check your work.
+            </p>
+            <div className="mt-8 flex flex-wrap items-center justify-center gap-2">
+              <button className="btn btn-primary btn-lg" onClick={() => onOpen('blink')}>Open the lab <ArrowRight size={16} aria-hidden="true" /></button>
+              <button className="btn btn-lg" onClick={() => document.getElementById('challenges')?.scrollIntoView({ behavior: 'smooth' })}><Trophy size={16} aria-hidden="true" /> Try a challenge</button>
             </div>
             {recent && (
-              <button onClick={() => onOpenSaved(recent.id)} className="group mt-4 flex items-center gap-2 text-[13px] text-fg-2 hover:text-fg">
+              <button onClick={() => onOpenSaved(recent.id)} className="group mx-auto mt-4 flex items-center gap-2 text-[13px] text-fg-2 hover:text-fg">
                 <span className="h-1.5 w-1.5 rounded-full bg-ok" aria-hidden="true" />
                 Continue <span className="font-medium text-fg">“{recent.project.name}”</span>
                 <ArrowRight size={13} className="transition-transform group-hover:translate-x-0.5" />
               </button>
             )}
-            <dl className="mt-10 grid max-w-[460px] grid-cols-3 gap-px overflow-hidden rounded-xl border border-line bg-line">
-              {([[String(PART_ORDER.length), 'parts to build with'], [String(STARTERS.length), 'guided projects'], ['0', 'installs or sign-ups']] as const).map(([v, l]) => (
-                <div key={l} className="bg-surface/80 px-4 py-3 backdrop-blur">
-                  <dt className="sr-only">{l}</dt>
-                  <dd className="text-[22px] font-semibold tracking-tight tabular-nums">{v}</dd>
-                  <dd className="text-[11.5px] text-fg-3">{l}</dd>
-                </div>
-              ))}
-            </dl>
           </div>
-          <div className="hero-in [animation-delay:120ms]"><Showcase dark={dark} /></div>
+          <div className="hero-in mx-auto mt-12 max-w-[1080px] text-left [animation-delay:120ms]"><Showcase dark={dark} /></div>
         </div>
       </section>
 
-      <Marquee />
+      <SpecSheet />
 
       <div className="mx-auto max-w-[1240px] px-5 sm:px-10">
         {/* ---------- Jump back in ---------- */}
@@ -518,17 +525,42 @@ export default function Home({ saved, currentId, dark, challengesDone, onChallen
           </Reveal>
         )}
 
+        {/* ---------- Three views ---------- */}
+        <section className="pt-20" aria-labelledby="views">
+          <Reveal className="max-w-[700px]">
+            <p className="eyebrow">One circuit, three views</p>
+            <h2 id="views" className="mt-2 text-[34px] leading-[1.05] font-semibold tracking-[-0.03em] sm:text-[40px]">Draw it once. See it every way.</h2>
+            <p className="mt-3 text-[15px] leading-relaxed text-fg-2">The breadboard you wire, the schematic an engineer would draw, and the 3D bench you would build. All three come from the same circuit and update together, even while it runs.</p>
+          </Reveal>
+          <div className="mt-8 grid gap-3 md:grid-cols-3">
+            {([
+              ['Breadboard', 'Where you build: drag parts in, run jumper wires pin to pin.', <div key="b" className="h-full p-4" style={dots}><CircuitPreview project={iso} /></div>],
+              ['Schematic', 'Generated with standard symbols, so you learn to read real diagrams.', <div key="s" className="grid h-full place-items-center p-6"><MiniSchematic /></div>],
+              ['3D bench', 'The same parts at true scale, legs in the holes, LEDs glowing.', <div key="t" className="iso-wrap grid h-full place-items-center p-6"><div className="iso aspect-[4/3] w-[86%] rounded-lg border border-line-2 bg-canvas p-3 shadow-2xl" style={dots}><CircuitPreview project={iso} /></div></div>],
+            ] as const).map(([title, text, art], i) => (
+              <Reveal key={title} delay={i * 70} className="bento card overflow-hidden">
+                <div className="h-56 border-b border-line bg-canvas">{art}</div>
+                <div className="p-5">
+                  <p className="font-mono text-[10.5px] tracking-[0.08em] text-fg-3 uppercase">View {i + 1}</p>
+                  <h3 className="mt-1 text-[15px] font-semibold tracking-tight">{title}</h3>
+                  <p className="mt-1 text-[12.5px] leading-relaxed text-fg-2">{text}</p>
+                </div>
+              </Reveal>
+            ))}
+          </div>
+        </section>
+
         {/* ---------- Inside the lab ---------- */}
         <section className="pt-20" aria-labelledby="inside">
           <Reveal className="max-w-[700px]">
             <p className="eyebrow">Inside the lab</p>
-            <h2 id="inside" className="mt-2 text-[34px] leading-[1.05] font-semibold tracking-[-0.03em] sm:text-[42px]">A real bench, without the smoke.</h2>
+            <h2 id="inside" className="mt-2 text-[34px] leading-[1.05] font-semibold tracking-[-0.03em] sm:text-[40px]">Everything on a real bench.</h2>
             <p className="mt-3 text-[15px] leading-relaxed text-fg-2">Every tool you would find on an electronics bench, simulated properly and explained as you go.</p>
           </Reveal>
           <div className="mt-10 grid gap-3 md:grid-cols-6">
-            <Tile className="md:col-span-4 md:row-span-2" icon={<Rotate3d size={15} />} title="Build in 2D. See it in 3D."
-              text="Lay out parts on a flat drawing like a CAD tool, then flip one switch to see the same circuit built for real: legs in the holes, jumper wires arching between plugs, LEDs glowing while it runs.">
-              <div className="min-h-[19rem] flex-1 border-t border-line"><IsoBoard project={iso} /></div>
+            <Tile className="md:col-span-4 md:row-span-2" icon={<Activity size={15} />} title="Probe anything, while it runs."
+              text="Clip probes onto any pin and every one is graphed against time. Switch to logic mode for frequency, duty cycle and A/B time cursors, then slow the simulation down to catch fast signals.">
+              <ProbeGraph />
             </Tile>
             <Tile className="md:col-span-2" delay={60} icon={<Zap size={15} />} title="Real physics, live" text="A circuit solver works out every voltage and current, 60 times a second. Watch the current flow.">
               <CurrentLoop />
@@ -646,7 +678,7 @@ export default function Home({ saved, currentId, dark, challengesDone, onChallen
 
         {/* ---------- Closing ---------- */}
         <Reveal as="section" className="relative mt-20 overflow-hidden rounded-2xl border border-line bg-surface">
-          <WaveField className="opacity-70" />
+          <CircuitTraces className="opacity-80" />
           <div className="relative flex flex-col items-start gap-6 px-6 py-12 sm:px-12 md:flex-row md:items-center">
             <div className="min-w-0 flex-1">
               <h2 className="text-[30px] leading-tight font-semibold tracking-[-0.03em] sm:text-[38px]">Your bench is ready.</h2>
@@ -666,7 +698,7 @@ export default function Home({ saved, currentId, dark, challengesDone, onChallen
                 <Logo size={20} /><span className="text-[15px] font-semibold tracking-tight">XavierLabs</span>
               </a>
               <p className="mt-3 max-w-[340px] leading-relaxed">
-                I love computers, all the way down to the silicon. XavierLabs IDE is the electronics lab of XavierLabs, built so anyone can learn it in a browser.
+                A free electronics lab for students, teachers and makers. Simulate circuits, write Arduino code and export real designs, all in the browser.
               </p>
               <p className="mt-3 flex items-center gap-1.5">Press <span className="kbd">Ctrl</span><span className="kbd">K</span> to search anything</p>
             </div>

@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
-  ArrowDown, ArrowRight, ChartLine, ChevronDown, ChevronUp, CircleAlert, Clock, Copy, Crosshair, Download, Ellipsis, Eraser, Pause, Play, Search, Send,
-  TextAlignStart, Trash2, Type, X,
+  ArrowDown, ArrowRight, Bug, ChartLine, ChevronDown, ChevronUp, CircleAlert, Clock, Copy, Crosshair, Download, Ellipsis, Eraser, Pause, Play, Search, Send,
+  StepForward, TextAlignStart, Trash2, Type, X,
 } from 'lucide-react';
+import type { DebugInfo } from '../sim/simulator';
 import { BAUDS, setSettings, sketchBaud, useSettings } from '../settings';
 import type { LineEnding } from '../settings';
 import { garble, hex, received, stamp } from '../sim/serialLog';
@@ -459,6 +460,111 @@ export function ProbesPanel({ probes, recorder, now, running, onRemove, onClear,
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+// ---------- Debugger ----------
+
+export interface DebugActions { onContinue: () => void; onStep: () => void; onPause: () => void }
+
+/**
+ * Live view of the running sketch: its global variables and every pin it has
+ * touched. With a breakpoint set, the sketch pauses on that line and stepping
+ * runs one statement at a time, like the debugger in a desktop IDE.
+ */
+export function DebugPanel({ running, info, breakpoints, actions, onClearBreakpoints, onShowLine }: {
+  running: boolean; info: DebugInfo | null; breakpoints: number[]; actions: DebugActions;
+  onClearBreakpoints: () => void; onShowLine: (line: number) => void;
+}) {
+  // Values that changed since the last update get a brief highlight.
+  const prev = useRef(new Map<string, string>());
+  const changed = useMemo(() => {
+    const out = new Set<string>();
+    if (info) for (const v of info.vars) { const old = prev.current.get(v.name); if (old !== undefined && old !== v.value) out.add(v.name); }
+    return out;
+  }, [info]);
+  useEffect(() => { if (info) prev.current = new Map(info.vars.map(v => [v.name, v.value])); }, [info]);
+
+  const paused = info?.paused ?? null;
+  const fmtV = (v: number) => `${v.toFixed(2)} V`;
+  const status = !running ? 'Not running' : paused !== null ? `Paused at line ${paused}` : 'Running';
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-line px-2 text-[12px]">
+        <span className={`chip h-6 gap-1.5 ${paused !== null ? 'text-warn' : ''}`}>
+          <span className={`h-1.5 w-1.5 rounded-full ${!running ? 'bg-fg-3' : paused !== null ? 'bg-warn' : 'bg-ok'}`} aria-hidden="true" />
+          {paused !== null
+            ? <button className="hover:underline" onClick={() => onShowLine(paused)} data-tip="Show in the code">{status}</button>
+            : status}
+        </span>
+        {running && (paused !== null
+          ? <>
+              <button className="btn btn-sm gap-1.5" onClick={actions.onContinue} data-tip="Continue  F8"><Play size={12} aria-hidden="true" />Continue</button>
+              <button className="btn btn-sm gap-1.5" onClick={actions.onStep} data-tip="Run one line  F10"><StepForward size={12} aria-hidden="true" />Step</button>
+            </>
+          : <button className="btn btn-sm gap-1.5" onClick={actions.onPause} data-tip="Pause at the next line  F8"><Pause size={12} aria-hidden="true" />Pause</button>)}
+        <span className="flex-1" />
+        <span className="font-mono text-[11px] text-fg-3 tabular-nums">{breakpoints.length ? `${breakpoints.length} breakpoint${breakpoints.length === 1 ? '' : 's'}` : 'No breakpoints'}</span>
+        {breakpoints.length > 0 && <button className="btn btn-ghost btn-sm" onClick={onClearBreakpoints}>Clear</button>}
+      </div>
+
+      {!running || !info ? (
+        <div className="grid flex-1 place-items-center p-6 text-center">
+          <div className="max-w-sm">
+            <span className="mx-auto mb-3 grid h-10 w-10 place-items-center rounded-lg border border-line-2 bg-surface-2 text-fg-2"><Bug size={18} /></span>
+            <p className="text-[13.5px] font-semibold">{running ? 'This circuit has no board to debug' : 'Debug your sketch'}</p>
+            <p className="mt-1 text-[12.5px] leading-relaxed text-fg-2">
+              Click a line number in the code to set a breakpoint (or press <span className="kbd">F9</span> on that line), then start the simulation.
+              It pauses on that line and shows every variable and pin here. <span className="kbd">F10</span> runs one line, <span className="kbd">F8</span> continues.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-2">
+          <section className="scroll min-h-0 overflow-auto border-line md:border-r" aria-label="Variables">
+            <div className="sticky top-0 grid grid-cols-[minmax(0,1fr)_64px_minmax(0,1.2fr)] gap-2 border-b border-line bg-surface px-3 py-1.5 font-mono text-[10px] text-fg-3">
+              <span>variable</span><span>type</span><span className="text-right">value</span>
+            </div>
+            {info.vars.length === 0 && <p className="px-3 py-3 text-[12px] text-fg-3">This sketch has no global variables. Variables declared inside a function aren’t listed.</p>}
+            {info.vars.map(v => (
+              <div key={v.name} className={`grid grid-cols-[minmax(0,1fr)_64px_minmax(0,1.2fr)] items-center gap-2 border-b border-line px-3 py-1.5 text-[12px] transition-colors ${changed.has(v.name) ? 'bg-warn/10' : ''}`}>
+                <span className="truncate font-mono font-semibold">{v.name}</span>
+                <span className="truncate font-mono text-fg-3">{v.type}</span>
+                <span className="truncate text-right font-mono tabular-nums" title={v.value}>{v.value}</span>
+              </div>
+            ))}
+          </section>
+          <section className="scroll min-h-0 overflow-auto" aria-label="Pins">
+            <div className="sticky top-0 grid grid-cols-[52px_minmax(0,1fr)_minmax(0,1fr)_64px] gap-2 border-b border-line bg-surface px-3 py-1.5 font-mono text-[10px] text-fg-3">
+              <span>pin</span><span>mode</span><span>state</span><span className="text-right">volts</span>
+            </div>
+            {info.pins.length === 0 && <p className="px-3 py-3 text-[12px] text-fg-3">No pins used yet. They appear here once the sketch calls pinMode(), digitalWrite() or analogRead().</p>}
+            {info.pins.map(pn => (
+              <div key={pn.pin} className="grid grid-cols-[52px_minmax(0,1fr)_minmax(0,1fr)_64px] items-center gap-2 border-b border-line px-3 py-1.5 text-[12px]">
+                <span className="font-mono font-semibold">{pn.pin}</span>
+                <span className="truncate font-mono text-[11px] text-fg-2">{pn.mode === 'INPUT_PULLUP' ? 'PULLUP' : pn.mode}</span>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {pn.pwm !== null ? (
+                    <>
+                      <span className="relative h-1.5 w-12 shrink-0 overflow-hidden rounded-full bg-surface-3" aria-hidden="true"><span className="absolute inset-y-0 left-0 bg-fg" style={{ width: `${Math.round(pn.pwm * 100)}%` }} /></span>
+                      <span className="font-mono tabular-nums">PWM {Math.round(pn.pwm * 100)}%</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className={`h-2 w-2 shrink-0 rounded-full ${pn.level ? 'bg-ok' : 'bg-surface-3 ring-1 ring-line-2'}`} aria-hidden="true" />
+                      <span className="font-mono">{pn.level ? 'HIGH' : 'LOW'}</span>
+                    </>
+                  )}
+                  {pn.extra && <span className="truncate font-mono text-[11px] text-fg-3">{pn.extra}</span>}
+                </span>
+                <span className="text-right font-mono text-fg-2 tabular-nums">{fmtV(pn.volts)}</span>
+              </div>
+            ))}
+          </section>
+        </div>
+      )}
     </div>
   );
 }

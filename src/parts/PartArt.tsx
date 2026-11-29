@@ -217,7 +217,8 @@ function Battery() {
   );
 }
 
-const Breadboard = memo(function Breadboard() {
+/** The whole breadboard drawing (about 450 shapes), defined once and reused. */
+function BreadboardArt() {
   const pins = PARTS.breadboard.pins;
   return (
     <>
@@ -238,12 +239,12 @@ const Breadboard = memo(function Breadboard() {
       {'fghij'.split('').map((r, i) => <text key={r} x={12} y={122 + i * 12} textAnchor="middle" style={txt(5.5, '#8a8f98', 500)}>{r}</text>)}
     </>
   );
-});
+}
+const Breadboard = () => <use href="#xl-breadboard-art" />;
 
 const PWM = new Set(['D3', 'D5', 'D6', 'D9', 'D10', 'D11']);
 
 function Uno({ live, running }: { live?: Live; running: boolean }) {
-  const pins = PARTS.uno.pins;
   const led = (x: number, y: number, on: boolean, color: string, label: string) => (
     <g>
       {on && <circle cx={x} cy={y} r={7} fill={color} opacity={0.45} filter="url(#xl-glow-sm)" />}
@@ -251,6 +252,20 @@ function Uno({ live, running }: { live?: Live; running: boolean }) {
       <text x={x} y={y + 9} textAnchor="middle" style={txt(5, '#e6fbff', 600)}>{label}</text>
     </g>
   );
+  return (
+    <>
+      <use href="#xl-uno-art" />
+      {led(112, 66, running, '#3dff8b', 'ON')}
+      {led(128, 66, !!live?.b, '#ffb400', 'L')}
+      {led(144, 66, false, '#ffb400', 'TX')}
+      {led(160, 66, false, '#ffb400', 'RX')}
+    </>
+  );
+}
+
+/** Everything on the Uno that never changes (about 280 shapes), defined once and reused. */
+function UnoArt() {
+  const pins = PARTS.uno.pins;
   const smd = (x: number, y: number, vertical = false, body = '#2f3238') => (
     <g transform={`translate(${x} ${y})${vertical ? ' rotate(90)' : ''}`}>
       <rect x={-4} y={-2} width={8} height={4} rx={0.6} fill={body} />
@@ -348,11 +363,6 @@ function Uno({ live, running }: { live?: Live; running: boolean }) {
       )))}
       <text x={296.5} y={128} textAnchor="middle" style={txt(4.6, '#e6fbff', 600)}>ICSP</text>
 
-      {/* status LEDs */}
-      {led(112, 66, running, '#3dff8b', 'ON')}
-      {led(128, 66, !!live?.b, '#ffb400', 'L')}
-      {led(144, 66, false, '#ffb400', 'TX')}
-      {led(160, 66, false, '#ffb400', 'RX')}
     </>
   );
 }
@@ -740,14 +750,17 @@ export const ArtDefsContent = () => (
       <linearGradient id="xl-scope" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#3d424b" /><stop offset="1" stopColor="#24272d" /></linearGradient>
       <linearGradient id="xl-band" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#fff" stopOpacity="0.35" /><stop offset="0.45" stopColor="#fff" stopOpacity="0" /><stop offset="1" stopColor="#000" stopOpacity="0.25" /></linearGradient>
       <pattern id="xl-mesh" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="0.7" fill="#3a3e45" /></pattern>
+      {/* The two biggest drawings, shared by every breadboard and Uno on the page */}
+      <g id="xl-breadboard-art"><BreadboardArt /></g>
+      <g id="xl-uno-art"><UnoArt /></g>
     </defs>
 );
 
-export const ArtDefs = () => (
+export const ArtDefs = memo(() => (
   <svg id="xl-defs" width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true">
     <ArtDefsContent />
   </svg>
-);
+));
 
 /** A small picture of a part, for lists and menus. */
 export function PartThumb({ part, size = 44 }: { part: Part; size?: number }) {
