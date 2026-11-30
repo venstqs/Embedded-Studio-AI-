@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { ArrowRight, ArrowUpRight, Box, Check, Clock, Plus, Terminal, Trash2 } from 'lucide-react';
-import { GithubMark, Logo } from './ui';
+import { Box, Check, Cloud, Pause, Play, Plus, Trash2 } from 'lucide-react';
+import { Logo } from './ui';
 import { XAVIERLABS } from '../brand';
 import type { Live, PartType, Project } from '../types';
 import { PARTS, pivot, toWorld } from '../parts/catalog';
@@ -12,9 +12,11 @@ import type { Starter } from '../data/projects';
 import type { Saved } from '../App';
 
 /**
- * The Learn page: a bench at night. LEDs in a breadboard spell the headline,
- * the cursor works as a flashlight, an oscilloscope trace runs under the hero,
- * and the features are instruments you would find on a real bench.
+ * The Learn page. New visitors get a landing page: one live moment at the top
+ * (the Blink sketch running, its code and its LED in step), how it works, the
+ * circuits and the tools. Returning people (signed in, or with saved projects)
+ * get a dashboard: their last project, their progress and what to do next. The page itself stays black and white, so the only
+ * colour on it comes from the electronics.
  */
 
 const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'off';
@@ -63,262 +65,152 @@ function CircuitPreview({ project, live }: { project: Project; live?: Record<str
   );
 }
 
+/** The workplane's dot grid. */
 const dots = { backgroundImage: 'radial-gradient(circle, var(--grid) 1px, transparent 1.3px)', backgroundSize: '16px 16px' };
-const darkDots = { backgroundImage: 'radial-gradient(circle, rgb(255 255 255 / 0.07) 1px, transparent 1.3px)', backgroundSize: '16px 16px' };
 
-/** Ticks once every `ms` while the page is in motion; holds still when motion is off. */
-function useTick(ms: number) {
-  const [n, setN] = useState(0);
-  useEffect(() => {
-    if (still()) return;
-    const t = setInterval(() => setN(x => x + 1), ms);
-    return () => clearInterval(t);
-  }, [ms]);
-  return n;
-}
-
-// ---------- the headline, in LEDs on a breadboard ----------
-
-/** A five-row pixel font, sized to one half of a breadboard. */
-const GLYPH: Record<string, string[]> = {
-  W: ['#...#', '#...#', '#.#.#', '#.#.#', '.#.#.'], I: ['#', '#', '#', '#', '#'], R: ['###.', '#..#', '###.', '#.#.', '#..#'], E: ['###', '#..', '##.', '#..', '###'],
-  C: ['.##', '#..', '#..', '#..', '.##'], O: ['.##.', '#..#', '#..#', '#..#', '.##.'], D: ['###.', '#..#', '#..#', '#..#', '###.'], U: ['#..#', '#..#', '#..#', '#..#', '.##.'],
-  N: ['#..#', '##.#', '#.##', '#..#', '#..#'], T: ['###', '.#.', '.#.', '.#.', '.#.'], '.': ['.', '.', '.', '.', '#'],
+/** Code drawn in the editor's colours, one [kind, text] piece at a time. */
+type Seg = [kind: '' | 'keyword' | 'function' | 'number' | 'comment' | 'punct', text: string];
+const INK: Record<Seg[0], React.CSSProperties> = {
+  '': {},
+  keyword: { color: 'var(--code-keyword)', fontWeight: 600 },
+  function: { color: 'var(--code-function)' },
+  number: { color: 'var(--code-number)' },
+  comment: { color: 'var(--code-comment)', fontStyle: 'italic' },
+  punct: { color: 'var(--code-punct)' },
 };
-const COLS = 30;
-function layWord(word: string) {
-  let col = 0;
-  const px: { c: number; r: number }[] = [];
-  for (const ch of word) {
-    const g = GLYPH[ch];
-    g.forEach((row, r) => [...row].forEach((v, c) => { if (v === '#') px.push({ c: col + c, r }); }));
-    col += g[0].length + 1;
-  }
-  const c0 = Math.floor((COLS - (col - 1)) / 2);
-  return px.map(p => ({ c: c0 + p.c, r: p.r }));
-}
-const X = (c: number) => 30 + c * 20;
-const RAIL_Y = [34, 54, 346, 366], TOP_Y = [94, 114, 134, 154, 174], BOT_Y = [226, 246, 266, 286, 306];
-const WORDS = ['WIRE', 'CODE', 'RUN'];
+const Code = ({ segs }: { segs: Seg[] }) => <>{segs.map(([kind, text], i) => <span key={i} style={INK[kind]}>{text}</span>)}</>;
 
-function LedBoard() {
-  const tick = useTick(1900);
-  const word = still() ? 'RUN' : WORDS[tick % WORDS.length];
-  const top = useMemo(() => layWord(word), [word]);
-  const it = useMemo(() => layWord('IT.'), []);
-  const period = it[it.length - 1];
-  const holes = useMemo(() => {
-    const out: [number, number][] = [];
-    for (let c = 0; c < COLS; c++) for (const y of [...RAIL_Y, ...TOP_Y, ...BOT_Y]) out.push([X(c), y]);
-    return out;
+// ---------- the hero: Blink, running ----------
+
+const SKETCH: Seg[][] = [
+  [['keyword', 'void'], ['', ' '], ['function', 'loop'], ['punct', '() {']],
+  [['', '  '], ['function', 'digitalWrite'], ['punct', '('], ['number', '13'], ['punct', ', '], ['', 'HIGH'], ['punct', ');'], ['comment', '  // LED on']],
+  [['', '  '], ['function', 'delay'], ['punct', '('], ['number', '1000'], ['punct', ');'], ['comment', '             // wait a second']],
+  [['', '  '], ['function', 'digitalWrite'], ['punct', '('], ['number', '13'], ['punct', ', '], ['', 'LOW'], ['punct', ');'], ['comment', '   // LED off']],
+  [['', '  '], ['function', 'delay'], ['punct', '('], ['number', '1000'], ['punct', ');']],
+  [['punct', '}']],
+];
+/** The running line and the LED, step by step. A digitalWrite takes no time on a real board; it holds a moment here so the eye can follow. */
+const STEPS = [{ line: 1, on: true, ms: 320 }, { line: 2, on: true, ms: 1000 }, { line: 3, on: false, ms: 320 }, { line: 4, on: false, ms: 1000 }];
+
+function BlinkDemo() {
+  // The same circuit the first lesson opens, with a green LED.
+  const project = useMemo(() => {
+    const p = STARTERS.find(s => s.id === 'blink')!.build();
+    return { ...p, parts: p.parts.map(x => (x.type === 'led' ? { ...x, props: { ...x.props, color: 'green' } } : x)) };
   }, []);
-  const lit = (c: number, y: number, key: string, delay: number) => (
-    <g key={key} className="led-on" style={{ animationDelay: `${delay}ms` }}>
-      <circle cx={X(c)} cy={y} r={30} fill="url(#led-pool)" style={{ mixBlendMode: 'screen' }} />
-      <rect x={X(c) - 6} y={y - 6} width={12} height={12} rx={2.5} fill="#fff6e8" />
-      <circle cx={X(c)} cy={y} r={9} fill="#fff1d6" opacity={0.55} filter="url(#led-soft)" />
-    </g>
-  );
-  return (
-    <svg viewBox="0 0 640 400" className="block h-auto w-full" role="img" aria-label={`${word} it, spelled out by LEDs plugged into a breadboard`}>
-      <defs>
-        <radialGradient id="led-pool"><stop offset="0" stopColor="#ffe9c9" stopOpacity="0.55" /><stop offset="0.45" stopColor="#ffe2b8" stopOpacity="0.16" /><stop offset="1" stopColor="#ffe2b8" stopOpacity="0" /></radialGradient>
-        <radialGradient id="led-pool-red"><stop offset="0" stopColor="#ff4a3a" stopOpacity="0.85" /><stop offset="0.5" stopColor="#ff2a1a" stopOpacity="0.22" /><stop offset="1" stopColor="#ff2a1a" stopOpacity="0" /></radialGradient>
-        <linearGradient id="board-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#24252a" /><stop offset="1" stopColor="#1b1c20" /></linearGradient>
-        <filter id="led-soft" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="3" /></filter>
-      </defs>
-      <rect x={4} y={4} width={632} height={392} rx={16} fill="url(#board-fill)" stroke="#33343a" />
-      <rect x={4} y={192} width={632} height={16} fill="#17181b" />
-      {[[24, '#7a2a2a'], [64, '#25406f'], [336, '#7a2a2a'], [376, '#25406f']].map(([y, col]) => <line key={y} x1={22} x2={618} y1={y as number} y2={y as number} stroke={col as string} strokeWidth={1.4} opacity={0.75} />)}
-      {holes.map(([x, y]) => <rect key={`${x},${y}`} x={x - 4.5} y={y - 4.5} width={9} height={9} rx={2} fill="#0b0c0e" />)}
-      {[1, 5, 10, 15, 20, 25, 30].map(n => <text key={n} x={X(n - 1)} y={80} textAnchor="middle" fontSize={8} fill="#5a5c63" fontFamily="var(--font-mono)">{n}</text>)}
-      {'abcde'.split('').map((l, i) => <text key={l} x={13} y={TOP_Y[i] + 3} textAnchor="middle" fontSize={8} fill="#5a5c63" fontFamily="var(--font-mono)">{l}</text>)}
-      {'fghij'.split('').map((l, i) => <text key={l} x={13} y={BOT_Y[i] + 3} textAnchor="middle" fontSize={8} fill="#5a5c63" fontFamily="var(--font-mono)">{l}</text>)}
-      <g key={word}>{top.map(p => lit(p.c, TOP_Y[p.r], `${p.c}-${p.r}`, (p.c - top[0].c) * 16))}</g>
-      {it.slice(0, -1).map(p => lit(p.c, BOT_Y[p.r], `it${p.c}-${p.r}`, 0))}
-      <g className="led-blink">
-        <circle cx={X(period.c)} cy={BOT_Y[period.r]} r={46} fill="url(#led-pool-red)" style={{ mixBlendMode: 'screen' }} />
-        <rect x={X(period.c) - 6} y={BOT_Y[period.r] - 6} width={12} height={12} rx={2.5} fill="#ff6a5c" />
-        <circle cx={X(period.c)} cy={BOT_Y[period.r]} r={10} fill="#ff3b2e" opacity={0.7} filter="url(#led-soft)" />
-      </g>
-    </svg>
-  );
-}
+  const [paused, setPaused] = useState(false);
+  const [step, setStep] = useState(0);
+  const calm = still();
+  const moving = !paused && !calm;
+  useEffect(() => {
+    if (!moving) return;
+    const t = setTimeout(() => setStep(n => (n + 1) % STEPS.length), STEPS[step].ms);
+    return () => clearTimeout(t);
+  }, [step, moving]);
+  const { line, on } = calm ? STEPS[1] : STEPS[step];
+  const live = useMemo<Record<string, Live>>(() => ({ led: { b: on ? 1 : 0 }, board: { on: true } }), [on]);
 
-// ---------- hero ----------
-
-function PowerButton({ onClick, label }: { onClick: () => void; label: string }) {
   return (
-    <button className="power-btn group" onClick={onClick}>
-      <span className="power-track" aria-hidden="true"><span className="power-knob" /></span>
-      {label}
-      <ArrowRight size={16} aria-hidden="true" className="transition-transform group-hover:translate-x-0.5" />
-    </button>
-  );
-}
-
-/** A small instrument window running the rainbow strip, live. */
-function LiveBench({ onOpen }: { onOpen: () => void }) {
-  const project = useMemo(() => STARTERS.find(s => s.id === 'rainbow')?.build() ?? STARTERS[0].build(), []);
-  const tick = useTick(90);
-  const live = useMemo<Record<string, Live>>(() => {
-    const t = tick * 0.09;
-    return {
-      strip: { on: true, pixels: Array.from({ length: 8 }, (_, i) => `hsl(${Math.round((t * 80 + i * 40) % 360)} 100% 60%)`) },
-      board: { on: true },
-    };
-  }, [tick]);
-  return (
-    <button onClick={onOpen} className="device group relative w-full overflow-hidden text-left" aria-label="Open the rainbow strip project">
-      <Screws />
-      <div className="flex items-center gap-2 px-5 pt-4 pb-3">
-        <span className="panel-label text-[#8b8f98]">Bench</span>
-        <span className="live-dot" aria-hidden="true" />
-        <span className="font-mono text-[11px] text-[#c8cbd1]">LIVE · Rainbow strip</span>
+    <figure className="min-w-0 overflow-hidden rounded-2xl border border-line-2 bg-surface shadow-[0_24px_48px_-30px_rgb(0_0_0/0.3)]">
+      <div className="flex h-11 items-center gap-2.5 border-b border-line pr-2 pl-4">
+        <span className="text-[13px] font-semibold">Blink an LED</span>
+        <span className="text-[12.5px] text-fg-2">{moving ? 'Running' : 'Paused'}</span>
         <span className="flex-1" />
-        <span className="flex items-center gap-1 text-[12px] text-[#8b8f98] transition-colors group-hover:text-white">Open <ArrowRight size={13} aria-hidden="true" /></span>
+        {!calm && (
+          <button className="btn btn-ghost btn-sm" onClick={() => setPaused(p => !p)} aria-pressed={paused}>
+            {paused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}{paused ? 'Play' : 'Pause'}
+          </button>
+        )}
       </div>
-      <div className="mx-4 aspect-[2/1] overflow-hidden rounded-xl border border-[#2a2b30] bg-[#101114] px-3 py-2" style={darkDots}>
-        <div className="h-full transition-transform duration-700 group-hover:scale-[1.03]"><CircuitPreview project={project} live={live} /></div>
-      </div>
-      <div className="grid grid-cols-3 gap-px px-4 pt-3 pb-4 font-mono text-[11px]">
-        {[['DATA', 'pin 6'], ['LEDS', '8 × WS2812'], ['BRIGHTNESS', '80 / 255']].map(([k, v]) => (
-          <span key={k} className="flex flex-col gap-0.5 rounded-md px-1 py-1"><span className="text-[9.5px] tracking-[0.14em] text-[#6b6f78]">{k}</span><span className="text-[#d6d8dc]">{v}</span></span>
+      <div className="aspect-[2.3/1] bg-canvas px-3 py-2 sm:px-6 sm:py-4" style={dots}><CircuitPreview project={project} live={live} /></div>
+      <div className="border-t border-line bg-[var(--code-bg)] py-2.5 font-mono text-[11px] leading-[21px] text-[var(--code-fg)] sm:text-[13px] sm:leading-[23px]" aria-hidden="true">
+        {SKETCH.map((segs, i) => (
+          <div key={i} className={`flex whitespace-pre ${i === line ? 'bg-[color-mix(in_srgb,var(--code-fg)_9%,transparent)] shadow-[inset_2px_0_0_var(--code-fg)]' : ''}`}>
+            <span className="w-8 shrink-0 pr-3 text-right text-[var(--code-gutter)] sm:w-11 sm:pr-4">{i + 9}</span>
+            <span><Code segs={segs} /></span>
+          </div>
         ))}
       </div>
-    </button>
+      <figcaption className="sr-only">The Blink sketch running: digitalWrite turns the LED on pin 13 on, waits a second, turns it off and waits again.</figcaption>
+    </figure>
   );
 }
 
-function Screws() {
+function Hero({ onStart, onBlank, onSignUp }: { onStart: () => void; onBlank: () => void; onSignUp?: () => void }) {
   return (
-    <>
-      {['top-2.5 left-2.5', 'top-2.5 right-2.5', 'bottom-2.5 left-2.5', 'bottom-2.5 right-2.5'].map(p => <span key={p} className={`screw absolute ${p}`} aria-hidden="true" />)}
-    </>
-  );
-}
-
-function Hero({ onOpen, recent, onContinue }: { onOpen: (id: string) => void; recent?: Saved; onContinue: (id: string) => void }) {
-  const ref = useRef<HTMLElement>(null);
-  const move = (e: React.PointerEvent) => {
-    const el = ref.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    el.style.setProperty('--mx', `${e.clientX - r.left}px`);
-    el.style.setProperty('--my', `${e.clientY - r.top}px`);
-  };
-  return (
-    <section ref={ref} onPointerMove={move} className="bench-hero relative overflow-hidden text-white">
-      <div className="bench-dots" aria-hidden="true" />
-      <div className="bench-dots bench-dots-lit" aria-hidden="true" />
-      <div className="relative mx-auto grid max-w-[1320px] gap-10 px-5 pt-9 pb-14 sm:px-10 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] lg:items-center lg:gap-14 lg:pt-14 lg:pb-20">
-        <div className="min-w-0">
-          <p className="panel-label flex items-center gap-2.5 text-[#c3c6cc]"><Logo size={15} />XavierLabs IDE</p>
-          <h1 className="sr-only">Wire it. Code it. Run it.</h1>
-          <div className="mt-6 max-w-[660px]"><LedBoard /></div>
-          <p className="mt-7 max-w-[560px] text-[18px] leading-[1.6] text-[#c3c6cc] sm:text-[19px]">
-            A whole electronics bench in your browser. Build on a breadboard, write Arduino code, then flip the switch and watch it run.
-          </p>
-          <div className="mt-8 flex flex-wrap items-center gap-3">
-            <PowerButton label="Open the lab" onClick={() => onOpen('blink')} />
-            <button className="hero-ghost" onClick={() => document.getElementById('test-bench')?.scrollIntoView({ behavior: 'smooth' })}>Take a challenge</button>
-          </div>
-          {recent && (
-            <button onClick={() => onContinue(recent.id)} className="group mt-5 flex items-center gap-2 text-[13px] text-[#9a9ea7] hover:text-white">
-              <span className="live-dot" aria-hidden="true" />
-              Continue <span className="font-medium text-white">“{recent.project.name}”</span>
-              <ArrowRight size={13} className="transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-            </button>
+    <section className="mx-auto grid max-w-[1200px] gap-12 px-5 pt-10 pb-6 sm:px-10 sm:pt-14 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] lg:items-center lg:gap-14 lg:pt-20">
+      <div>
+        <h1 className="max-w-[34rem] text-[clamp(34px,10.4vw,40px)] leading-[1.02] font-semibold tracking-[-0.045em] text-balance sm:text-[54px] lg:text-[clamp(46px,3.9vw,56px)]">Learn electronics by building circuits.</h1>
+        <p className="mt-5 max-w-[31rem] text-[16px] leading-[1.6] text-pretty text-fg-2 sm:text-[17px]">
+          Wire parts on a breadboard, write the Arduino code and press Start to watch it work. There's no kit to buy and nothing to install.
+        </p>
+        <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+          {onSignUp ? (
+            <>
+              <button className="btn btn-primary h-12 rounded-[10px] px-5 text-[15px]" onClick={onSignUp}>Sign up free</button>
+              <button className="btn h-12 rounded-[10px] px-5 text-[15px]" onClick={onStart}>Try it first</button>
+            </>
+          ) : (
+            <>
+              <button className="btn btn-primary h-12 rounded-[10px] px-5 text-[15px]" onClick={onStart}>Build your first circuit</button>
+              <button className="btn h-12 rounded-[10px] px-5 text-[15px]" onClick={onBlank}><Plus size={16} aria-hidden="true" />New blank project</button>
+            </>
           )}
         </div>
-        <LiveBench onOpen={() => onOpen('rainbow')} />
+        {onSignUp && <p className="mt-4 text-[13.5px] text-fg-2">Trying it needs no account. Sign up when you want your projects on every computer.</p>}
       </div>
+      <BlinkDemo />
     </section>
   );
 }
 
-/** A full-width oscilloscope trace, the D13 blink, as the divider under the hero. */
-function ScopeBand() {
-  const period = 240, d = Array.from({ length: 10 }, (_, i) => `H${i * period + 120}V22H${i * period + 240}V70`).join('');
+/** The three things you do, in the order you do them. */
+const STEPS_HOW: [string, string, PartType][] = [
+  ['Wire it', 'Drag parts onto the breadboard, then click two pins to join them with a wire.', 'breadboard'],
+  ['Code it', 'Write the Arduino sketch beside the circuit. It checks your pins as you type.', 'uno'],
+  ['Run it', 'Press Start. LEDs light, motors turn and the serial monitor prints, like on a real board.', 'led'],
+];
+function HowItWorks() {
   return (
-    <div className="scope-band relative h-[92px] overflow-hidden" aria-hidden="true">
-      <div className="scope-grid absolute inset-0" />
-      <svg className="scope-wave absolute inset-y-0 left-0 h-full w-[200%]" viewBox="0 0 2400 92" preserveAspectRatio="none">
-        <path d={`M0 70${d}`} fill="none" stroke="#3dff8b" strokeOpacity={0.18} strokeWidth={9} vectorEffect="non-scaling-stroke" />
-        <path d={`M0 70${d}`} fill="none" stroke="#8dffbf" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-      </svg>
-      <span className="absolute top-2.5 left-5 font-mono text-[10.5px] tracking-[0.06em] text-[#3dff8b]/75 sm:left-10">CH1 · D13 · 2 V/div</span>
-      <span className="absolute top-2.5 right-5 font-mono text-[10.5px] tracking-[0.06em] text-[#3dff8b]/75 sm:right-10">1.00 Hz · 50%</span>
-    </div>
+    <section aria-labelledby="how">
+      <h2 id="how" className="sr-only">How it works</h2>
+      <ol className="grid gap-px overflow-hidden rounded-2xl border border-line bg-line md:grid-cols-3">
+        {STEPS_HOW.map(([title, text, part], i) => (
+          <li key={title} className="flex gap-4 bg-surface p-6">
+            <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl border border-line bg-canvas"><PartThumb part={thumb(part)} size={32} /></span>
+            <span>
+              <span className="flex items-baseline gap-2"><span className="text-[13px] text-fg-3 tabular-nums">{i + 1}</span><span className="text-[16px] font-semibold tracking-[-0.015em]">{title}</span></span>
+              <span className="mt-1 block text-[13.5px] leading-relaxed text-fg-2">{text}</span>
+            </span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+/** The case for an account, at the end of the landing page. */
+function AccountBand({ onSignUp }: { onSignUp: () => void }) {
+  return (
+    <section aria-labelledby="account" className="flex flex-col items-start gap-6 rounded-2xl border border-line bg-surface p-8 md:flex-row md:items-center md:justify-between md:p-10">
+      <div className="max-w-[36rem]">
+        <h2 id="account" className="text-[24px] leading-tight font-semibold tracking-[-0.03em] sm:text-[28px]">Keep your projects on every computer.</h2>
+        <p className="mt-2 text-[15px] leading-relaxed text-fg-2">Make a free account and everything you build saves to it. Start at school, finish at home.</p>
+      </div>
+      <button className="btn btn-primary h-12 shrink-0 rounded-[10px] px-6 text-[15px]" onClick={onSignUp}>Sign up free</button>
+    </section>
   );
 }
 
 // ---------- shared pieces ----------
 
-/** A section opens like a front-panel divider: its name on the rule, a big line, a short note beside it. */
-function Section({ id, label, title, note, aside, children }: { id: string; label: string; title: string; note?: ReactNode; aside?: ReactNode; children: ReactNode }) {
+function Heading({ id, title, note }: { id: string; title: string; note?: string }) {
   return (
-    <section className="pt-20 sm:pt-24" aria-labelledby={id}>
-      <div className="flex items-center gap-3">
-        <span className="panel-label text-fg-2">{label}</span>
-        <span className="h-px flex-1 bg-line" />
-        {aside}
-      </div>
-      <div className="mt-6 grid gap-x-10 gap-y-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.7fr)] lg:items-end">
-        <h2 id={id} className="text-[32px] leading-[1.02] font-semibold tracking-[-0.035em] sm:text-[44px]">{title}</h2>
-        {note && <p className="max-w-[460px] text-[14.5px] leading-relaxed text-fg-2 lg:justify-self-end">{note}</p>}
-      </div>
-      <div className="mt-8">{children}</div>
-    </section>
-  );
-}
-
-/** Difficulty as a resistor: the first band reads 1, 2 or 3 in the resistor colour code. */
-const BAND = ['#7b4a1e', '#d33a2c', '#f08b1d'];
-function Band({ level }: { level: number }) {
-  return (
-    <svg width={44} height={12} viewBox="0 0 44 12" aria-hidden="true" className="shrink-0">
-      <line x1={0} y1={6} x2={44} y2={6} stroke="var(--fg-3)" strokeWidth={1.2} />
-      <rect x={9} y={1.5} width={26} height={9} rx={4} fill="#dcc89f" />
-      <rect x={13} y={1.5} width={3} height={9} fill={BAND[level - 1]} />
-      <rect x={18.5} y={1.5} width={3} height={9} fill="#151515" />
-      <rect x={24} y={1.5} width={3} height={9} fill="#7b4a1e" />
-      <rect x={29.5} y={1.5} width={2.2} height={9} fill="#c9a227" />
-    </svg>
-  );
-}
-
-const LEVEL: Record<Starter['level'], number> = { 'Start here': 1, 'Next steps': 2, 'Bigger builds': 3 };
-const MINUTES: Record<Starter['level'], number> = { 'Start here': 5, 'Next steps': 10, 'Bigger builds': 20 };
-const thumb = (t: PartType) => ({ id: t, type: t, x: 0, y: 0, rot: 0 as const, props: PARTS[t].defaults });
-
-function StarterCard({ s, onOpen }: { s: Starter; onOpen: () => void }) {
-  const project = useMemo(() => s.build(), [s]);
-  const kinds = [...new Set(s.parts)].filter(t => t !== 'breadboard');
-  const n = LEVEL[s.level];
-  return (
-    <li>
-      <button onClick={onOpen} className="board-card group flex h-full w-full flex-col overflow-hidden text-left">
-        <div className="relative h-44 w-full overflow-hidden border-b border-line bg-canvas p-4" style={dots}>
-          <div className="h-full transition-transform duration-500 group-hover:scale-[1.04]"><CircuitPreview project={project} /></div>
-        </div>
-        <div className="flex w-full flex-1 flex-col p-4">
-          <span className="flex items-center gap-2 font-mono text-[10.5px] tracking-[0.08em] text-fg-3 uppercase" aria-label={`Level ${n} of 3, about ${MINUTES[s.level]} minutes`}>
-            <Band level={n} />Level {n}<span aria-hidden="true">·</span><Clock size={10} aria-hidden="true" />{MINUTES[s.level]} min
-          </span>
-          <h3 className="mt-2.5 text-[15px] font-semibold tracking-tight">{s.title}</h3>
-          <p className="mt-1 line-clamp-2 flex-1 text-[12.5px] leading-relaxed text-fg-2">{s.summary}</p>
-          <span className="mt-4 flex items-center gap-1.5">
-            {kinds.slice(0, 5).map(t => (
-              <span key={t} className="grid h-6 w-6 place-items-center rounded-md border border-line bg-surface-2" data-tip={PARTS[t].name} data-tip-pos="top"><PartThumb part={thumb(t)} size={15} /></span>
-            ))}
-            {kinds.length > 5 && <span className="font-mono text-[10.5px] text-fg-3">+{kinds.length - 5}</span>}
-            <span className="flex-1" />
-            <span className="flex items-center gap-1 text-[12px] font-medium text-fg-3 transition-colors group-hover:text-fg">Build it<ArrowRight size={13} className="transition-transform group-hover:translate-x-0.5" aria-hidden="true" /></span>
-          </span>
-        </div>
-      </button>
-    </li>
+    <div className="max-w-[40rem]">
+      <h2 id={id} className="text-[28px] leading-[1.1] font-semibold tracking-[-0.035em] sm:text-[34px]">{title}</h2>
+      {note && <p className="mt-3 text-[15px] leading-relaxed text-pretty text-fg-2">{note}</p>}
+    </div>
   );
 }
 
@@ -331,52 +223,170 @@ function ago(t: number): string {
   return d === 1 ? 'Edited yesterday' : d < 30 ? `Edited ${d} days ago` : `Edited ${new Date(t).toLocaleDateString()}`;
 }
 
-function SavedCard({ item, open, onOpen, onDelete }: { item: Saved; open: boolean; onOpen: () => void; onDelete: () => void }) {
+const thumb = (t: PartType) => ({ id: t, type: t, x: 0, y: 0, rot: 0 as const, props: PARTS[t].defaults });
+
+// ---------- your projects ----------
+
+function Projects({ saved, currentId, onOpen, onDelete, title = 'Your projects' }: { saved: Saved[]; currentId: string; onOpen: (id: string) => void; onDelete: (id: string) => void; title?: string }) {
   return (
-    <li className="group relative">
-      <button onClick={onOpen} className="board-card flex w-full flex-col overflow-hidden text-left">
-        <span className="block h-32 w-full border-b border-line bg-canvas p-3" style={dots}><CircuitPreview project={item.project} /></span>
-        <span className="flex w-full items-center gap-2 px-3.5 py-3 pr-11">
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-[13px] font-semibold">{item.project.name}</span>
-            <span className="mt-0.5 flex items-center gap-1.5 text-[12px] text-fg-3">
-              {open && <span className="h-1.5 w-1.5 rounded-full bg-ok" aria-hidden="true" />}
-              {open ? 'Open now' : ago(item.updated)}
-            </span>
-          </span>
-        </span>
-      </button>
-      <button onClick={onDelete} aria-label={`Delete ${item.project.name}`} data-tip="Delete" data-tip-pos="top"
-        className="btn btn-ghost btn-sm btn-icon absolute right-2.5 bottom-3 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100">
-        <Trash2 size={14} />
-      </button>
-    </li>
+    <section aria-labelledby="yours">
+      <h2 id="yours" className="text-[22px] leading-tight font-semibold tracking-[-0.025em]">{title}</h2>
+      <ul className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {saved.slice(0, 12).map(item => (
+          <li key={item.id} className="group relative">
+            <button onClick={() => onOpen(item.id)} className="flex w-full flex-col overflow-hidden rounded-xl border border-line bg-surface text-left transition-colors hover:border-line-2">
+              <span className="block h-28 w-full border-b border-line bg-canvas p-3" style={dots}><CircuitPreview project={item.project} /></span>
+              <span className="block w-full px-3.5 py-3 pr-12">
+                <span className="block truncate text-[14px] font-semibold">{item.project.name}</span>
+                <span className="mt-0.5 flex items-center gap-1.5 text-[12.5px] text-fg-2">
+                  {item.id === currentId && <span className="h-1.5 w-1.5 rounded-full bg-ok" aria-hidden="true" />}
+                  {item.id === currentId ? 'Open now' : ago(item.updated)}
+                </span>
+              </span>
+            </button>
+            <button onClick={() => onDelete(item.id)} aria-label={`Delete ${item.project.name}`} data-tip="Delete" data-tip-pos="top"
+              className="btn btn-ghost btn-sm btn-icon absolute right-2.5 bottom-3.5 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100">
+              <Trash2 size={14} />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
-// ---------- the instruments ----------
+// ---------- the circuits, as a list you work down ----------
 
-function Device({ label, children, className = '' }: { label: string; children: ReactNode; className?: string }) {
+const LEVELS: { level: Starter['level']; blurb: string; minutes: number }[] = [
+  { level: 'Start here', blurb: 'No experience needed.', minutes: 5 },
+  { level: 'Next steps', blurb: 'Read sensors, fade lights, make sound and look at signals.', minutes: 10 },
+  { level: 'Bigger builds', blurb: 'Several parts working together, like a real project.', minutes: 20 },
+];
+const ORDER = LEVELS.flatMap(l => STARTERS.filter(s => s.level === l.level));
+const minutes = (s: Starter) => LEVELS.find(l => l.level === s.level)?.minutes ?? 10;
+
+/** The part that says the most about a circuit, for its small picture in the list. */
+const KEY_PART: PartType[] = ['neopixel', 'seg7', 'lcd', 'ultrasonic', 'servo', 'motor', 'ne555', 'multimeter', 'rgb_led', 'buzzer', 'ldr', 'potentiometer', 'capacitor', 'scope', 'battery', 'button', 'led', 'resistor'];
+const keyPart = (s: Starter) => KEY_PART.find(t => s.parts.includes(t)) ?? s.parts[0];
+
+function CircuitCard({ s, onOpen }: { s: Starter; onOpen: () => void }) {
+  const project = useMemo(() => s.build(), [s]);
+  const kinds = [...new Set(s.parts)].filter(t => t !== 'breadboard');
   return (
-    <div className={`device relative ${className}`}>
-      <Screws />
-      <span className="panel-label absolute top-3.5 left-5 text-[10px] text-[#7d818a]">{label}</span>
-      <div className="px-4 pt-10 pb-4">{children}</div>
+    <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+      <div className="aspect-[2.1/1] border-b border-line bg-canvas px-5 py-4" style={dots}><CircuitPreview project={project} /></div>
+      <div className="p-6">
+        <p className="text-[13px] text-fg-2">{s.level}, about {minutes(s)} minutes</p>
+        <h3 className="mt-1 text-[21px] leading-tight font-semibold tracking-[-0.02em]">{s.title}</h3>
+        <p className="mt-2 text-[14px] leading-relaxed text-fg-2">{s.summary}</p>
+        <ul className="mt-4 flex flex-wrap gap-x-4 gap-y-2" aria-label="Parts">
+          {kinds.map(t => <li key={t} className="flex items-center gap-1.5 text-[13px] text-fg-2"><PartThumb part={thumb(t)} size={18} />{PARTS[t].name}</li>)}
+        </ul>
+        {s.tryIt[0] && (
+          <p className="mt-5 border-l-2 border-line-2 pl-3 text-[13.5px] leading-relaxed text-fg-2"><span className="font-semibold text-fg">Then try this: </span>{s.tryIt[0]}</p>
+        )}
+        <button className="btn btn-primary mt-6 h-11 w-full rounded-[10px] text-[14px]" onClick={onOpen}>Build this circuit</button>
+      </div>
     </div>
   );
 }
 
-function Scope() {
-  const period = 100, d = Array.from({ length: 8 }, (_, i) => `H${i * period + 60}V24H${i * period + 100}V76`).join('');
+function Circuits({ onOpen, tried = [], title }: { onOpen: (id: string) => void; tried?: string[]; title?: string }) {
+  const [pick, setPick] = useState(ORDER[0].id);
+  const picked = ORDER.find(s => s.id === pick) ?? ORDER[0];
   return (
-    <div className="screen relative h-[150px] overflow-hidden bg-[#050c08]">
+    <section aria-labelledby="circuits">
+      <Heading id="circuits" title={title ?? `${STARTERS.length} guided circuits`}
+        note="Each one opens wired up with its code, so you can press Start right away. They get harder as you go down the list." />
+      <div className="mt-10 grid gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,25rem)] lg:gap-14 xl:grid-cols-[minmax(0,1fr)_minmax(0,28rem)]">
+        <div className="space-y-10">
+          {LEVELS.map(({ level, blurb }) => (
+            <div key={level}>
+              <div className="border-b border-line pb-3">
+                <h3 className="text-[17px] font-semibold tracking-[-0.015em]">{level}</h3>
+                <p className="mt-0.5 text-[13.5px] text-fg-2">{blurb}</p>
+              </div>
+              <ol className="mt-2">
+                {ORDER.filter(s => s.level === level).map(s => (
+                  <li key={s.id}>
+                    <button onClick={() => onOpen(s.id)} onMouseEnter={() => setPick(s.id)} onFocus={() => setPick(s.id)}
+                      className={`grid w-full grid-cols-[2.75rem_minmax(0,1fr)] items-center gap-x-4 rounded-xl px-2 py-2.5 text-left transition-colors hover:bg-surface-2 sm:grid-cols-[1.25rem_2.75rem_minmax(0,1fr)] sm:px-3 ${s.id === pick ? 'lg:bg-surface-2' : ''}`}>
+                      <span className="hidden justify-end text-[13px] text-fg-3 tabular-nums sm:flex">{tried.includes(s.id) ? <Check size={15} strokeWidth={2.5} className="text-ok" aria-label="Tried" /> : ORDER.indexOf(s) + 1}</span>
+                      <span className="grid h-11 w-11 place-items-center rounded-lg border border-line bg-surface"><PartThumb part={thumb(keyPart(s))} size={28} /></span>
+                      <span className="min-w-0">
+                        <span className="flex items-baseline justify-between gap-3">
+                          <span className="text-[15px] font-semibold tracking-[-0.01em]">{s.title}</span>
+                          <span className="shrink-0 text-[12.5px] whitespace-nowrap text-fg-2 tabular-nums">{minutes(s)} min</span>
+                        </span>
+                        <span className="mt-0.5 block text-[13.5px] leading-snug text-fg-2">{s.summary}</span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          ))}
+        </div>
+        <aside className="hidden lg:block" aria-label={`About ${picked.title}`}>
+          <div className="sticky top-6"><CircuitCard s={picked} onOpen={() => onOpen(picked.id)} /></div>
+        </aside>
+      </div>
+    </section>
+  );
+}
+
+// ---------- challenges ----------
+
+function Challenges({ done, onChallenge }: { done: string[]; onChallenge: (id: string) => void }) {
+  const passed = CHALLENGES.filter(c => done.includes(c.id)).length;
+  return (
+    <section aria-labelledby="challenges">
+      <div className="flex flex-wrap items-end justify-between gap-x-10 gap-y-5">
+        <Heading id="challenges" title="Challenges"
+          note="Each one sets a target, like a blink at exactly 2 Hz, and checks your running circuit until you hit it." />
+        <div className="flex items-center gap-3 text-[13px] text-fg-2">
+          <span className="h-1.5 w-28 overflow-hidden rounded-full bg-surface-3" aria-hidden="true">
+            <span className="block h-full rounded-full bg-ok" style={{ width: `${(passed / CHALLENGES.length) * 100}%` }} />
+          </span>
+          <span className="tabular-nums">{passed} of {CHALLENGES.length} passed</span>
+        </div>
+      </div>
+      <ol className="mt-8 grid gap-x-10 md:grid-cols-2">
+        {CHALLENGES.map((c, i) => {
+          const ok = done.includes(c.id);
+          return (
+            <li key={c.id} className={`border-b border-line ${i === 0 ? 'border-t' : ''} ${i === 1 ? 'md:border-t' : ''}`}>
+              <button onClick={() => onChallenge(c.id)} className="group flex w-full items-center gap-4 py-4 text-left">
+                <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full ${ok ? 'bg-ok text-on-inverse' : 'border-[1.5px] border-line-2'}`}>
+                  {ok && <Check size={14} strokeWidth={3} aria-hidden="true" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-semibold tracking-[-0.01em] decoration-line-2 underline-offset-4 group-hover:underline">{c.title}</span>
+                  <span className="mt-0.5 block text-[13.5px] leading-snug text-fg-2">{c.goal}</span>
+                </span>
+                <span className="sr-only">{ok ? 'Passed.' : 'Not passed yet.'}</span>
+                <span className="shrink-0 text-[13px] font-medium text-fg-2 transition-colors group-hover:text-fg">{ok ? 'Try again' : 'Start'}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
+// ---------- the tools, drawn small ----------
+
+function ScopeArt() {
+  const d = Array.from({ length: 8 }, (_, i) => `H${i * 100 + 60}V26H${i * 100 + 100}V74`).join('');
+  return (
+    <div className="relative h-full overflow-hidden rounded-lg bg-[#06100a] shadow-[inset_0_1px_8px_rgb(0_0_0/0.6)]">
       <div className="scope-grid absolute inset-0" />
-      <svg className="scope-wave absolute inset-y-0 left-0 h-full w-[200%]" viewBox="0 0 800 100" preserveAspectRatio="none" aria-hidden="true">
-        <path d={`M0 76${d}`} fill="none" stroke="#3dff8b" strokeOpacity={0.2} strokeWidth={8} vectorEffect="non-scaling-stroke" />
-        <path d={`M0 76${d}`} fill="none" stroke="#8dffbf" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+      <svg className="tool-run absolute inset-y-0 left-0 h-full w-[200%]" viewBox="0 0 800 100" preserveAspectRatio="none" aria-hidden="true">
+        <path d={`M0 74${d}`} fill="none" stroke="#3dff8b" strokeOpacity={0.18} strokeWidth={8} vectorEffect="non-scaling-stroke" />
+        <path d={`M0 74${d}`} fill="none" stroke="#8dffbf" strokeWidth={2} vectorEffect="non-scaling-stroke" />
       </svg>
-      <span className="absolute top-2 left-2.5 font-mono text-[10px] text-[#3dff8b]/80">CH1 2 V/div</span>
-      <span className="absolute right-2.5 bottom-2 font-mono text-[10px] text-[#3dff8b]/80">490 Hz · 62%</span>
+      <span className="absolute right-2.5 bottom-2 font-mono text-[10.5px] text-[#8dffbf]/80">490 Hz</span>
     </div>
   );
 }
@@ -388,7 +398,7 @@ function SevenSeg({ text }: { text: string }) {
   const chars: { ch: string; dot: boolean }[] = [];
   for (const ch of text) { if (ch === '.' && chars.length) chars[chars.length - 1].dot = true; else chars.push({ ch, dot: false }); }
   return (
-    <svg viewBox={`0 0 ${chars.length * 22} 32`} className="h-[38px] w-auto" aria-label={text}>
+    <svg viewBox={`0 0 ${chars.length * 22} 32`} className="h-[34px] w-auto" aria-hidden="true">
       <g transform="skewX(-7) translate(4 1)">
         {chars.map(({ ch, dot }, i) => (
           <g key={i} transform={`translate(${i * 22} 0)`}>
@@ -401,44 +411,39 @@ function SevenSeg({ text }: { text: string }) {
   );
 }
 
-function Multimeter() {
-  const tick = useTick(1700);
-  const modes: [string, string][] = [[' 4.98', 'V'], ['14.6', 'mA'], [' 220', 'Ω']];
-  const m = tick % modes.length;
+function MeterArt() {
   return (
-    <div className="flex h-[150px] items-center gap-4">
-      <div className="lcd flex h-[96px] min-w-0 flex-1 flex-col justify-center rounded-lg px-3">
-        <span className="font-mono text-[9px] tracking-[0.12em] text-[#1b2416]/60">AUTO · DC</span>
-        <span className="flex items-end gap-1.5"><SevenSeg text={modes[m][0]} /><span className="mb-1 font-mono text-[14px] font-semibold text-[#1b2416]">{modes[m][1]}</span></span>
+    <div className="grid h-full place-items-center">
+      <div className="flex items-center gap-4 rounded-2xl bg-[#1d1e22] p-3.5 pr-4 shadow-[0_14px_30px_-18px_rgb(0_0_0/0.7)]">
+        <div className="lcd flex h-[74px] w-[150px] items-end gap-1.5 rounded-lg px-3 pb-3"><SevenSeg text=" 4.98" /><span className="mb-0.5 font-mono text-[13px] font-semibold text-[#1b2416]">V</span></div>
+        <svg viewBox="0 0 80 80" className="h-[70px] w-[70px]" aria-hidden="true">
+          <circle cx={40} cy={40} r={34} fill="#2a2b30" stroke="#3a3b41" />
+          {[['V', -50], ['mA', 0], ['Ω', 50]].map(([l, a]) => {
+            const rad = ((Number(a) - 90) * Math.PI) / 180;
+            return <text key={l as string} x={40 + Math.cos(rad) * 26} y={40 + Math.sin(rad) * 26 + 3} textAnchor="middle" fontSize={8.5} fill="#a3a7b0" fontFamily="var(--font-mono)">{l}</text>;
+          })}
+          <g transform="rotate(-50 40 40)">
+            <circle cx={40} cy={40} r={16} fill="#4a4d55" />
+            <rect x={38.6} y={23} width={2.8} height={11} rx={1.4} fill="#f4f4f5" />
+          </g>
+        </svg>
       </div>
-      <svg viewBox="0 0 80 80" className="h-[84px] w-[84px] shrink-0" aria-hidden="true">
-        <circle cx={40} cy={40} r={34} fill="#232429" stroke="#34353b" />
-        {[['V', -50], ['mA', 0], ['Ω', 50]].map(([l, a]) => {
-          const rad = ((Number(a) - 90) * Math.PI) / 180;
-          return <text key={l as string} x={40 + Math.cos(rad) * 27} y={40 + Math.sin(rad) * 27 + 3} textAnchor="middle" fontSize={8} fill="#9aa0aa" fontFamily="var(--font-mono)">{l}</text>;
-        })}
-        <g className="dial" style={{ transform: `rotate(${[-50, 0, 50][m]}deg)`, transformOrigin: '40px 40px' }}>
-          <circle cx={40} cy={40} r={17} fill="url(#knob)" />
-          <rect x={38.6} y={21} width={2.8} height={12} rx={1.4} fill="#f4f4f5" />
-        </g>
-        <defs><radialGradient id="knob" cx="0.35" cy="0.3"><stop offset="0" stopColor="#5b5e66" /><stop offset="1" stopColor="#25262b" /></radialGradient></defs>
-      </svg>
     </div>
   );
 }
 
-function Logic() {
+function LogicArt() {
   const lanes: [string, string, number][] = [['D2', '#e7c25a', 1], ['D3', '#5fd0e6', 2], ['D4', '#d08ae6', 4]];
   return (
-    <div className="screen relative h-[150px] overflow-hidden bg-[#0b0b0d]">
+    <div className="relative h-full overflow-hidden rounded-lg bg-[#0d0d10] shadow-[inset_0_1px_8px_rgb(0_0_0/0.6)]">
       {lanes.map(([name, color, k], i) => {
-        const y0 = 14 + i * 44, per = 200 / k;
-        let d = `M0 ${y0 + 26}`;
-        for (let x = 0; x < 1600; x += per) d += `H${x + per / 2}V${y0 + 6}H${x + per}V${y0 + 26}`;
+        const y0 = 12 + i * 46, per = 200 / k;
+        let d = `M0 ${y0 + 28}`;
+        for (let x = 0; x < 1600; x += per) d += `H${x + per / 2}V${y0 + 8}H${x + per}V${y0 + 28}`;
         return (
-          <div key={name} className="absolute inset-x-0" style={{ top: 0 }}>
-            <span className="absolute left-2 font-mono text-[10px] font-semibold" style={{ top: y0 + 9, color }}>{name}</span>
-            <svg className="logic-lane absolute left-9 h-[150px] w-[1600px]" viewBox="0 0 1600 150" aria-hidden="true">
+          <div key={name}>
+            <span className="absolute left-2.5 font-mono text-[10px] font-semibold" style={{ top: y0 + 11, color }}>{name}</span>
+            <svg className="tool-lane absolute top-0 left-9 h-[160px] w-[1600px]" viewBox="0 0 1600 160" aria-hidden="true">
               <path d={d} fill="none" stroke={color} strokeWidth={2} />
             </svg>
           </div>
@@ -448,73 +453,219 @@ function Logic() {
   );
 }
 
-function Debugger() {
-  const tick = useTick(1200);
-  const count = 7 + tick;
-  const lines: [string, ReactNode][] = [
-    ['1', <><span className="text-[#fafafa]">int</span> count = <span className="text-[#f2c46d]">0</span>;<span className="inline-chip">count = {count}</span></>],
-    ['2', ''],
-    ['3', <><span className="text-[#fafafa]">void</span> <span className="text-[#d7dcff]">loop</span>() {'{'}</>],
-    ['4', <>  <span className="text-[#d7dcff]">digitalWrite</span>(<span className="text-[#f2c46d]">13</span>, HIGH);</>],
-    ['5', <>  count++;</>],
-    ['6', <>  <span className="text-[#d7dcff]">delay</span>(<span className="text-[#f2c46d]">500</span>);</>],
-    ['7', '}'],
-  ];
+const DEBUG: Seg[][] = [
+  [['keyword', 'int'], ['', ' count = '], ['number', '0'], ['punct', ';']],
+  [['keyword', 'void'], ['', ' '], ['function', 'loop'], ['punct', '() {']],
+  [['', '  '], ['function', 'digitalWrite'], ['punct', '('], ['number', '13'], ['punct', ', '], ['', 'HIGH'], ['punct', ');']],
+  [['', '  count++;']],
+  [['', '  '], ['function', 'delay'], ['punct', '('], ['number', '500'], ['punct', ');']],
+  [['punct', '}']],
+];
+function DebugArt() {
   return (
-    <div className="screen relative h-[150px] overflow-hidden bg-[#0b0b0b] pt-1.5 font-mono text-[11px] leading-[16px] text-[#e4e4e7]">
-      {lines.map(([n, code]) => (
-        <div key={n} className={`relative flex items-center whitespace-pre ${n === '4' ? 'paused-line' : ''}`}>
-          <span className="flex w-9 shrink-0 items-center justify-end gap-1 pr-2 text-[#474747]">
-            {n === '4' && <span className="h-1.5 w-1.5 rounded-full bg-[#ff4d4d]" aria-hidden="true" />}{n}
+    <div className="relative h-full overflow-hidden rounded-lg border border-line bg-[var(--code-bg)] pt-1.5 font-mono text-[11px] leading-[16px] text-[var(--code-fg)]">
+      {DEBUG.map((segs, i) => (
+        <div key={i} className={`flex items-center whitespace-pre ${i === 2 ? 'bg-[color-mix(in_srgb,var(--warn)_16%,transparent)] shadow-[inset_2px_0_0_var(--warn)]' : ''}`}>
+          <span className="flex w-9 shrink-0 items-center justify-end gap-1 pr-2.5 text-[var(--code-gutter)]">
+            {i === 2 && <span className="h-1.5 w-1.5 rounded-full bg-bad" aria-hidden="true" />}{i + 1}
           </span>
-          <span className="min-w-0">{code}</span>
+          <Code segs={segs} />
+          {i === 0 && <span className="ml-3 rounded px-1.5 text-[var(--code-comment)] italic" style={{ background: 'color-mix(in srgb, var(--code-fg) 8%, transparent)' }}>count = 7</span>}
         </div>
       ))}
-      <div className="absolute inset-x-0 bottom-0 flex items-center gap-1.5 border-t border-[#202024] bg-[#0b0b0b] px-2.5 py-1.5 text-[10.5px] text-[#9a9ea7]">
-        <span className="h-1.5 w-1.5 rounded-full bg-[#f5a524]" aria-hidden="true" />Paused at line 4 · loop()
+      <div className="absolute inset-x-0 bottom-0 border-t border-line bg-[var(--code-bg)] px-2.5 py-1.5 font-sans text-[11.5px] text-fg-2">Paused at line 3</div>
+    </div>
+  );
+}
+
+function SchematicArt() {
+  return (
+    <svg viewBox="0 0 240 120" className="h-full w-full" aria-hidden="true">
+      <g fill="none" stroke="var(--fg)" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <path d="M40 30V18M30 18H50" />
+        <path d="M40 30H70L76 22L88 38L100 22L112 38L124 22L130 30H160" />
+        <path d="M160 30V52" /><path d="M150 70H170" /><path d="M160 70V96" />
+        <path d="M146 96H174M151 101H169M156 106H164" />
+      </g>
+      <circle cx={160} cy={60} r={15} fill="#ef2b2d" opacity={0.3} filter="url(#xl-glow-sm)" />
+      <path d="M150 52H170L160 70Z" fill="#ef2b2d" stroke="var(--fg)" strokeWidth={2} strokeLinejoin="round" />
+      <path d="M175 50L185 42M179 58L189 50" stroke="#ef2b2d" strokeWidth={1.6} strokeLinecap="round" />
+      <text x={40} y={11} textAnchor="middle" fontSize={9} fill="var(--fg)" fontFamily="var(--font-mono)" fontWeight={600}>+5V</text>
+      <text x={100} y={53} textAnchor="middle" fontSize={8.5} fill="var(--fg-2)" fontFamily="var(--font-mono)">R1 220 Ω</text>
+      <text x={182} y={76} fontSize={8.5} fill="var(--fg-2)" fontFamily="var(--font-mono)">LED1</text>
+      <rect x={128} y={8} width={42} height={15} rx={7.5} fill="var(--surface)" stroke="var(--line-2)" />
+      <text x={149} y={18.5} textAnchor="middle" fontSize={8.5} fill="var(--fg)" fontFamily="var(--font-mono)">2.95 V</text>
+    </svg>
+  );
+}
+
+function ThreeDArt() {
+  const project = useMemo(() => STARTERS.find(s => s.id === 'ne555')?.build() ?? STARTERS[0].build(), []);
+  return (
+    <div className="iso-wrap grid h-full place-items-center overflow-hidden">
+      <div className="iso aspect-[4/3] w-[64%] rounded-lg border border-line-2 bg-surface p-2" style={dots}><CircuitPreview project={project} /></div>
+    </div>
+  );
+}
+
+const TOOLS: [title: string, text: string, Art: () => ReactNode][] = [
+  ['Oscilloscope', 'Probe any pin and watch its signal change over time.', ScopeArt],
+  ['Multimeter', 'Measure volts, milliamps and ohms anywhere in the circuit.', MeterArt],
+  ['Logic analyzer', 'Every digital pin on its own lane, with cursors to time the edges.', LogicArt],
+  ['Debugger', 'Pause on a line, step through the sketch and watch each variable change.', DebugArt],
+  ['Schematic', 'Drawn for you from the breadboard, with the voltage on every wire.', SchematicArt],
+  ['3D view', 'The same circuit at true scale. Orbit around it while it runs.', ThreeDArt],
+];
+
+function Tools({ onDiscover }: { onDiscover: () => void }) {
+  return (
+    <section aria-labelledby="tools">
+      <Heading id="tools" title="Built-in tools" note="They all read the same running simulation, so what they show is what your circuit is doing." />
+      <ul className="mt-10 grid gap-x-6 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
+        {TOOLS.map(([title, text, Art]) => (
+          <li key={title} className="tool">
+            <div className="h-[170px] overflow-hidden rounded-xl border border-line bg-canvas p-3" style={dots}><Art /></div>
+            <h3 className="mt-4 text-[15px] font-semibold tracking-[-0.01em]">{title}</h3>
+            <p className="mt-1 text-[13.5px] leading-relaxed text-fg-2">{text}</p>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-12 flex flex-col items-start gap-5 border-t border-line pt-8 md:flex-row md:items-center md:justify-between">
+        <p className="max-w-[46rem] text-[14px] leading-relaxed text-fg-2">
+          Also in the lab: a serial monitor and plotter, a code and wiring check, calculators, custom chips, PCB export, timeline replay, share links, classroom lessons and fault hunting.
+        </p>
+        <button className="btn shrink-0" onClick={onDiscover}><Box size={14} aria-hidden="true" />See every part in 3D</button>
       </div>
-    </div>
+    </section>
   );
 }
 
-function MiniSchematic() {
+// ---------- the dashboard, for people coming back ----------
+
+function Bar({ value, total }: { value: number; total: number }) {
   return (
-    <div className="screen relative grid h-[150px] place-items-center bg-[#0b0b0d]">
-      <svg viewBox="0 0 240 120" className="h-full w-full" aria-hidden="true">
-        <g fill="none" stroke="#e8e8ea" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-          <path d="M40 30V18M30 18H50" />
-          <path d="M40 30H70L76 22L88 38L100 22L112 38L124 22L130 30H160" />
-          <path d="M160 30V52" /><path d="M150 52H170L160 70Z" /><path d="M150 70H170" /><path d="M160 70V96" />
-          <path d="M146 96H174M151 101H169M156 106H164" />
-        </g>
-        <g className="led-blink"><circle cx={160} cy={60} r={16} fill="#ff3b2e" opacity={0.35} filter="url(#led-soft)" /><path d="M150 52H170L160 70Z" fill="#ff5a4a" /></g>
-        <path d="M174 50L184 42M178 58L188 50" stroke="#ff7a6a" strokeWidth={1.5} strokeLinecap="round" />
-        <text x={40} y={12} textAnchor="middle" fontSize={9} fill="#e8e8ea" fontFamily="var(--font-mono)" fontWeight={600}>+5V</text>
-        <text x={100} y={52} textAnchor="middle" fontSize={8.5} fill="#9aa0aa" fontFamily="var(--font-mono)">R1 220</text>
-        <text x={182} y={76} fontSize={8.5} fill="#9aa0aa" fontFamily="var(--font-mono)">LED1</text>
-        <rect x={128} y={8} width={40} height={14} rx={7} fill="#17181b" stroke="#2c2d32" /><text x={148} y={18} textAnchor="middle" fontSize={8} fill="#e8e8ea" fontFamily="var(--font-mono)">2.95 V</text>
-      </svg>
-    </div>
+    <span className="block h-1.5 overflow-hidden rounded-full bg-surface-3" aria-hidden="true">
+      <span className="block h-full rounded-full bg-fg" style={{ width: `${total ? (value / total) * 100 : 0}%` }} />
+    </span>
   );
 }
 
-function ThreeD({ project }: { project: Project }) {
+function Dashboard({ saved, currentId, tried, done, account, accounts, onOpenSaved, onDelete, onOpen, onBlank, onSignUp }: {
+  saved: Saved[]; currentId: string; tried: string[]; done: string[]; account: Account | null; accounts: boolean;
+  onOpenSaved: (id: string) => void; onDelete: (id: string) => void; onOpen: (id: string) => void; onBlank: () => void; onSignUp: () => void;
+}) {
+  const last = saved[0];
+  const next = ORDER.find(s => !tried.includes(s.id)) ?? ORDER[0];
+  const triedCount = ORDER.filter(s => tried.includes(s.id)).length;
+  const passed = CHALLENGES.filter(c => done.includes(c.id)).length;
+  const first = account?.name?.split(' ')[0];
   return (
-    <div className="screen iso-wrap relative grid h-[150px] place-items-center overflow-hidden bg-[#0f1013]">
-      <div className="iso aspect-[4/3] w-[72%] rounded-lg border border-[#2a2b30] bg-[#15161a] p-2 shadow-2xl" style={darkDots}><CircuitPreview project={project} /></div>
-    </div>
+    <section aria-labelledby="welcome" className="mx-auto max-w-[1200px] px-5 pt-10 sm:px-10 sm:pt-14">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 id="welcome" className="text-[32px] leading-[1.05] font-semibold tracking-[-0.04em] sm:text-[40px]">{first ? `Welcome back, ${first}` : 'Welcome back'}</h1>
+          <p className="mt-2 flex items-center gap-1.5 text-[14px] text-fg-2">
+            {account ? <><Cloud size={14} aria-hidden="true" />Your projects save to {account.email}.</> : 'Your projects save in this browser.'}
+          </p>
+        </div>
+        <button className="btn h-10 rounded-[10px] px-4 text-[14px]" onClick={onBlank}><Plus size={15} aria-hidden="true" />New blank project</button>
+      </div>
+
+      {!account && accounts && (
+        <div className="mt-6 flex flex-col items-start gap-3 rounded-xl border border-line bg-surface px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-[13.5px] text-fg-2">These projects are only on this computer. Sign up free to open them anywhere.</p>
+          <button className="btn btn-primary h-9 shrink-0 px-4" onClick={onSignUp}>Sign up free</button>
+        </div>
+      )}
+
+      <div className="mt-8 grid gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+        {last ? (
+          <button onClick={() => onOpenSaved(last.id)} className="group flex flex-col overflow-hidden rounded-2xl border border-line bg-surface text-left transition-colors hover:border-line-2 sm:flex-row">
+            <span className="block aspect-[2/1] border-b border-line bg-canvas p-4 sm:aspect-auto sm:w-[58%] sm:border-r sm:border-b-0" style={dots}><CircuitPreview project={last.project} /></span>
+            <span className="flex flex-1 flex-col p-5">
+              <span className="text-[13px] text-fg-2">{last.id === currentId ? 'Open now' : ago(last.updated)}</span>
+              <span className="mt-1 text-[20px] leading-tight font-semibold tracking-[-0.02em]">{last.project.name}</span>
+              <span className="mt-1 text-[13.5px] text-fg-2">{last.project.parts.length} parts, {last.project.wires.length} wires</span>
+              <span className="flex-1" />
+              <span className="btn btn-primary mt-5 h-10 w-full rounded-[10px] text-[14px] sm:w-auto sm:self-start sm:px-5">Continue</span>
+            </span>
+          </button>
+        ) : (
+          <button onClick={() => onOpen('blink')} className="flex flex-col justify-between rounded-2xl border border-line bg-surface p-6 text-left transition-colors hover:border-line-2">
+            <span className="text-[20px] font-semibold tracking-[-0.02em]">Build your first circuit</span>
+            <span className="mt-1 text-[14px] text-fg-2">Blink an LED. It takes about five minutes.</span>
+            <span className="btn btn-primary mt-6 h-10 self-start rounded-[10px] px-5 text-[14px]">Start</span>
+          </button>
+        )}
+        <div className="rounded-2xl border border-line bg-surface p-6">
+          <h2 className="text-[15px] font-semibold">Your progress</h2>
+          <dl className="mt-4 space-y-4 text-[13.5px]">
+            <div>
+              <div className="flex justify-between"><dt className="text-fg-2">Circuits tried</dt><dd className="font-medium tabular-nums">{triedCount} of {ORDER.length}</dd></div>
+              <div className="mt-2"><Bar value={triedCount} total={ORDER.length} /></div>
+            </div>
+            <div>
+              <div className="flex justify-between"><dt className="text-fg-2">Challenges passed</dt><dd className="font-medium tabular-nums">{passed} of {CHALLENGES.length}</dd></div>
+              <div className="mt-2"><Bar value={passed} total={CHALLENGES.length} /></div>
+            </div>
+          </dl>
+          <div className="mt-5 flex items-center gap-3 border-t border-line pt-4">
+            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-line bg-canvas"><PartThumb part={thumb(keyPart(next))} size={26} /></span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[12.5px] text-fg-2">Next up</span>
+              <span className="block truncate text-[14px] font-semibold">{next.title}</span>
+            </span>
+            <button className="btn shrink-0" onClick={() => onOpen(next.id)}>Start it</button>
+          </div>
+        </div>
+      </div>
+
+      {saved.length > 1 && <div className="mt-16"><Projects saved={saved.slice(1)} currentId={currentId} onOpen={onOpenSaved} onDelete={onDelete} title="More of your projects" /></div>}
+    </section>
   );
 }
 
-const ALSO = ['Serial monitor and plotter', 'Code and wiring check', 'Calculators', 'Custom chips', 'PCB export (Gerber)', 'Timeline replay', 'Share links', 'Classroom lessons', 'Fault hunting', 'NeoPixel strips'];
+// ---------- footer ----------
+
+const LINKS: [string, string][] = [
+  ['XavierLabs', XAVIERLABS.site], ['XavierLabs AI', XAVIERLABS.lab], ['About the maker', XAVIERLABS.about],
+  ['GitHub', XAVIERLABS.github], ['Source code', XAVIERLABS.repo], ['Say hello', XAVIERLABS.contact],
+];
+
+function Footer() {
+  return (
+    <footer className="mt-28 border-t border-line">
+      <div className="mx-auto grid max-w-[1200px] gap-8 px-5 py-10 sm:px-10 md:grid-cols-[1fr_auto] md:items-start">
+        <div>
+          <a href={XAVIERLABS.site} target="_blank" rel="noreferrer" className="flex w-fit items-center gap-2"><Logo size={18} /><span className="text-[15px] font-semibold tracking-tight">XavierLabs</span></a>
+          <p className="mt-3 max-w-[24rem] text-[13.5px] leading-relaxed text-fg-2">A free electronics lab for students, teachers and makers.</p>
+        </div>
+        <ul className="grid grid-cols-2 gap-x-12 gap-y-2.5 text-[13.5px] sm:grid-cols-3">
+          {LINKS.map(([label, href]) => <li key={label}><a className="text-fg-2 transition-colors hover:text-fg" href={href} target="_blank" rel="noreferrer">{label}</a></li>)}
+        </ul>
+      </div>
+      <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 px-5 pb-10 text-[12.5px] text-fg-2 sm:px-10">
+        <span>© {new Date().getFullYear()} XavierLabs. Made by Adrian Xavier Moral.</span>
+        <span className="flex items-center gap-1.5">Press <span className="kbd">Ctrl</span><span className="kbd">K</span> to search</span>
+      </div>
+    </footer>
+  );
+}
 
 // ---------- the page ----------
+
+interface Account { email: string; name: string | null }
 
 interface Props {
   saved: Saved[];
   currentId: string;
-  dark: boolean;
   challengesDone: string[];
+  tried: string[];
+  /** The signed-in person, or null. */
+  account: Account | null;
+  /** Whether sign-up is available at all. */
+  accounts: boolean;
+  onSignUp: () => void;
   onChallenge: (id: string) => void;
   onOpenSaved: (id: string) => void;
   onDelete: (id: string) => void;
@@ -523,160 +674,31 @@ interface Props {
   onDiscover: () => void;
 }
 
-const LEVELS: [Starter['level'], string][] = [
-  ['Start here', 'No experience needed. Each one runs the moment you press Start.'],
-  ['Next steps', 'Read sensors, fade lights, make sound and look at signals.'],
-  ['Bigger builds', 'Several parts working together, like a real project.'],
-];
-
-export default function Home({ saved, currentId, challengesDone, onChallenge, onOpenSaved, onDelete, onOpen, onBlank, onDiscover }: Props) {
-  const [level, setLevel] = useState<Starter['level'] | 'all'>('all');
-  const shown = STARTERS.filter(s => level === 'all' || s.level === level);
-  const blink = useMemo(() => STARTERS.find(s => s.id === 'ne555')?.build() ?? STARTERS[0].build(), []);
-  const passed = CHALLENGES.filter(c => challengesDone.includes(c.id)).length;
-
+export default function Home({ saved, currentId, challengesDone, tried, account, accounts, onSignUp, onChallenge, onOpenSaved, onDelete, onOpen, onBlank, onDiscover }: Props) {
+  const returning = !!account || saved.length > 0;
   return (
     <div className="scroll h-full overflow-auto">
-      <Hero onOpen={onOpen} recent={saved[0]} onContinue={onOpenSaved} />
-      <ScopeBand />
-
-      <div className="mx-auto max-w-[1320px] px-5 sm:px-10">
-        {saved.length > 0 && (
-          <Section id="bench" label="Your bench" title="Pick up where you left off."
-            aside={<button className="btn btn-sm" onClick={onBlank}><Plus size={13} aria-hidden="true" /> New blank project</button>}>
-            <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {saved.slice(0, 8).map(item => <SavedCard key={item.id} item={item} open={item.id === currentId} onOpen={() => onOpenSaved(item.id)} onDelete={() => onDelete(item.id)} />)}
-            </ul>
-          </Section>
-        )}
-
-        <Section id="circuits" label="Pick a circuit" title={`${STARTERS.length} circuits, ready to run.`}
-          note={<>Each one opens wired up with its code, and runs the moment you press Start. The level is printed in resistor colours: <span className="whitespace-nowrap">brown 1, red 2, orange 3.</span></>}
-          aside={<span className="font-mono text-[11px] text-fg-3">{level === 'all' ? 'All levels' : LEVELS.find(l => l[0] === level)?.[1]}</span>}>
-          <div className="no-scrollbar mb-5 flex items-center gap-3 overflow-x-auto">
-            <div className="seg shrink-0 whitespace-nowrap" role="radiogroup" aria-label="Level">
-              <button role="radio" aria-checked={level === 'all'} onClick={() => setLevel('all')}>All <span className="ml-1 font-mono text-[10.5px] text-fg-3">{STARTERS.length}</span></button>
-              {LEVELS.map(([l], i) => (
-                <button key={l} role="radio" aria-checked={level === l} onClick={() => setLevel(l)} className="flex items-center gap-1.5">
-                  <span className="h-2.5 w-1 rounded-sm" style={{ background: BAND[i] }} aria-hidden="true" />{l}
-                </button>
-              ))}
-            </div>
+      {returning ? (
+        <>
+          <Dashboard saved={saved} currentId={currentId} tried={tried} done={challengesDone} account={account} accounts={accounts}
+            onOpenSaved={onOpenSaved} onDelete={onDelete} onOpen={onOpen} onBlank={onBlank} onSignUp={onSignUp} />
+          <div className="mx-auto mt-24 max-w-[1200px] space-y-24 px-5 sm:px-10 lg:space-y-32">
+            <Circuits onOpen={onOpen} tried={tried} title="All circuits" />
+            <Challenges done={challengesDone} onChallenge={onChallenge} />
           </div>
-          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {shown.map(s => <StarterCard key={s.id} s={s} onOpen={() => onOpen(s.id)} />)}
-          </ul>
-        </Section>
-
-        <Section id="instruments" label="The instruments" title="Everything on a real bench, built in."
-          note="Probe it, measure it, step through it. Each instrument reads the same live simulation, so what you see is what the circuit is doing.">
-          <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {([
-              ['XL-Scope 100', 'Oscilloscope', 'Probe any pin and watch the signal, edge by edge.', <Scope key="s" />],
-              ['XL-Meter', 'Multimeter', 'Volts, milliamps and ohms, on a real LCD.', <Multimeter key="m" />],
-              ['XL-Logic 8', 'Logic analyzer', 'Every digital pin on its own lane, with cursors to time them.', <Logic key="l" />],
-              ['Debugger', 'Breakpoints and stepping', 'Pause on a line, run one step at a time, watch every variable change.', <Debugger key="d" />],
-              ['Schematic', 'Live schematic', 'Drawn for you from the breadboard, with voltages on every wire.', <MiniSchematic key="c" />],
-              ['3D bench', 'The 3D view', 'The same circuit at true scale. Orbit around it while it runs.', <ThreeD key="t" project={blink} />],
-            ] as const).map(([dev, title, text, screen]) => (
-              <li key={title} className="flex flex-col gap-3">
-                <Device label={dev}>{screen}</Device>
-                <div className="px-1">
-                  <h3 className="text-[15px] font-semibold tracking-tight">{title}</h3>
-                  <p className="mt-0.5 text-[13px] leading-relaxed text-fg-2">{text}</p>
-                </div>
-              </li>
-            ))}
-          </ul>
-          <div className="mt-8 flex flex-wrap items-center gap-2">
-            <span className="panel-label mr-1 text-fg-3">Also on the bench</span>
-            {ALSO.map(a => <span key={a} className="chip">{a}</span>)}
-            <button className="btn btn-ghost btn-sm" onClick={onDiscover}><Box size={13} aria-hidden="true" /> Every part, explained in 3D <ArrowRight size={13} aria-hidden="true" /></button>
+        </>
+      ) : (
+        <>
+          <Hero onStart={() => onOpen('blink')} onBlank={onBlank} onSignUp={accounts ? onSignUp : undefined} />
+          <div className="mx-auto mt-20 max-w-[1200px] space-y-24 px-5 sm:px-10 lg:mt-28 lg:space-y-32">
+            <HowItWorks />
+            <Circuits onOpen={onOpen} />
+            <Tools onDiscover={onDiscover} />
+            {accounts && <AccountBand onSignUp={onSignUp} />}
           </div>
-        </Section>
-
-        <Section id="test-bench" label="Test bench" title="Challenges that grade themselves."
-          note="Each one sets a target, like a blink at exactly 2 Hz, then watches your running circuit until you hit it."
-          aside={
-            <span className="flex items-center gap-2.5">
-              <span className="flex gap-[3px]" aria-hidden="true">
-                {Array.from({ length: 10 }, (_, i) => <span key={i} className={`h-3 w-1.5 rounded-[1px] ${i < Math.round((passed / CHALLENGES.length) * 10) ? 'bg-ok shadow-[0_0_6px_var(--ok)]' : 'bg-surface-3'}`} />)}
-              </span>
-              <span className="font-mono text-[11px] text-fg-2 tabular-nums">{passed} of {CHALLENGES.length} passed</span>
-            </span>
-          }>
-          <ol className="overflow-hidden rounded-2xl border border-line bg-surface">
-            {CHALLENGES.map((c, i) => {
-              const ok = challengesDone.includes(c.id);
-              return (
-                <li key={c.id} className={i ? 'border-t border-line' : ''}>
-                  <button onClick={() => onChallenge(c.id)} className="group grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-4 px-4 py-3.5 text-left transition-colors hover:bg-surface-2 sm:grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:px-5">
-                    <span className={`status-led ${ok ? 'on' : ''}`} aria-label={ok ? 'Passed' : 'Not passed yet'} />
-                    <span className="min-w-0">
-                      <span className="block text-[14px] font-semibold">{c.title}</span>
-                      <span className="block truncate text-[12.5px] text-fg-2">{c.goal}</span>
-                    </span>
-                    <span className="hidden sm:block"><Band level={c.level} /></span>
-                    <span className="flex items-center gap-1 text-[12.5px] font-medium text-fg-3 transition-colors group-hover:text-fg">{ok ? <><Check size={13} aria-hidden="true" />Run again</> : <>Run the test<ArrowRight size={13} className="transition-transform group-hover:translate-x-0.5" aria-hidden="true" /></>}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
-        </Section>
-      </div>
-
-      <section className="power-strip relative mt-24 overflow-hidden text-white" aria-labelledby="ready">
-        <div className="bench-dots" aria-hidden="true" />
-        <div className="relative mx-auto flex max-w-[1320px] flex-col items-start gap-6 px-5 py-14 sm:px-10 md:flex-row md:items-center">
-          <div className="min-w-0 flex-1">
-            <h2 id="ready" className="text-[32px] leading-[1.05] font-semibold tracking-[-0.035em] sm:text-[44px]">Flip the switch.</h2>
-            <p className="mt-2 max-w-[460px] text-[15px] text-[#b8bbc2]">Start from a guided circuit, or an empty bench with a board and a breadboard and your own idea.</p>
-          </div>
-          <div className="flex flex-wrap gap-3">
-            <PowerButton label="Start building" onClick={() => onOpen('blink')} />
-            <button className="hero-ghost" onClick={onBlank}><Plus size={15} aria-hidden="true" /> Blank project</button>
-          </div>
-        </div>
-      </section>
-
-      <footer className="pcb-footer relative overflow-hidden text-[12.5px] text-[#8f949c]">
-        <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true" preserveAspectRatio="none" viewBox="0 0 1200 320">
-          <g fill="none" stroke="#b8862f" strokeOpacity={0.22} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-            <path d="M0 60H180L220 100H420" /><path d="M0 250H90L130 210H360L400 170H520" /><path d="M1200 40H1010L970 80H760" /><path d="M1200 280H1060L1020 240H860L820 200H700" /><path d="M560 320V280L600 240H680" />
-          </g>
-          <g fill="#b8862f" fillOpacity={0.3}>{[[420, 100], [520, 170], [760, 80], [700, 200], [680, 240]].map(([x, y]) => <circle key={`${x}${y}`} cx={x} cy={y} r={5} />)}</g>
-        </svg>
-        <div className="relative mx-auto grid max-w-[1320px] gap-10 px-5 pt-14 pb-8 sm:px-10 md:grid-cols-[1.4fr_1fr_1fr]">
-          <div>
-            <a href={XAVIERLABS.site} target="_blank" rel="noreferrer" className="flex w-fit items-center gap-2 text-white">
-              <Logo size={20} /><span className="text-[15px] font-semibold tracking-tight">XavierLabs</span><span className="rounded border border-[#3a3b41] px-1.5 py-0.5 font-mono text-[10px] text-[#a3a7b0]">IDE</span>
-            </a>
-            <p className="mt-3 max-w-[340px] leading-relaxed">A free electronics lab for students, teachers and makers. Simulate circuits, write Arduino code and export real designs, all in the browser.</p>
-            <p className="mt-3 flex items-center gap-1.5">Press <span className="kbd">Ctrl</span><span className="kbd">K</span> to search anything</p>
-          </div>
-          <div>
-            <p className="panel-label mb-3 text-[#6b6f78]">The lab</p>
-            <ul className="space-y-2">
-              <li><a className="flex items-center gap-2 hover:text-white" href={XAVIERLABS.site} target="_blank" rel="noreferrer"><Logo size={13} />XavierLabs<span className="text-[#5f636b]">· the lab</span></a></li>
-              <li><a className="flex items-center gap-2 hover:text-white" href={XAVIERLABS.lab} target="_blank" rel="noreferrer"><Terminal size={13} />XavierLabs AI<span className="text-[#5f636b]">· research agents</span></a></li>
-              <li><a className="flex items-center gap-2 hover:text-white" href={XAVIERLABS.about} target="_blank" rel="noreferrer"><ArrowUpRight size={13} />About the maker</a></li>
-            </ul>
-          </div>
-          <div>
-            <p className="panel-label mb-3 text-[#6b6f78]">Elsewhere</p>
-            <ul className="space-y-2">
-              <li><a className="flex items-center gap-2 hover:text-white" href={XAVIERLABS.github} target="_blank" rel="noreferrer"><GithubMark size={13} />GitHub @venstqs</a></li>
-              <li><a className="flex items-center gap-2 hover:text-white" href={XAVIERLABS.repo} target="_blank" rel="noreferrer"><GithubMark size={13} />Source of this IDE</a></li>
-              <li><a className="flex items-center gap-2 hover:text-white" href={XAVIERLABS.contact} target="_blank" rel="noreferrer"><ArrowUpRight size={13} />Say hello</a></li>
-            </ul>
-          </div>
-        </div>
-        <p className="relative mx-auto flex max-w-[1320px] flex-wrap justify-between gap-2 border-t border-[#24252a] px-5 py-5 font-mono text-[10.5px] tracking-[0.08em] text-[#6b6f78] uppercase sm:px-10">
-          <span>© {new Date().getFullYear()} XavierLabs · Adrian Xavier Moral</span>
-          <span>XavierLabs IDE · Rev B · Made for the bench</span>
-        </p>
-      </footer>
+        </>
+      )}
+      <Footer />
     </div>
   );
 }

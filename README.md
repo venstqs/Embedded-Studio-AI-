@@ -36,6 +36,16 @@ Everything runs in the browser. There is no account and no server: your projects
 
 The Tutor tab answers questions about your circuit and your code. It uses your own Google Gemini or Groq API key, which stays in your browser.
 
+## Accounts and cloud save (optional)
+
+With an account, projects save to the cloud and open on any computer. Without one, they save to the browser. Accounts run on [Supabase](https://supabase.com) (free tier) and stay switched off until you connect a project:
+
+1. Create a Supabase project.
+2. In the SQL Editor, run [`supabase/schema.sql`](supabase/schema.sql). It creates the `projects` table and the rules that keep each person's projects private.
+3. In Authentication, then URL Configuration, set the Site URL to `https://venstqs.github.io/Embedded-Studio-AI-/` and add `http://localhost:5173/Embedded-Studio-AI-/` to the redirect URLs.
+4. Copy the project URL and the anon (public) key from Project Settings, then API, into [`src/cloud.config.ts`](src/cloud.config.ts). The anon key is meant to be public.
+5. For "Continue with Google", turn on the Google provider in Authentication, then Providers. Email sign-up works without it.
+
 ## Run it locally
 
 ```bash

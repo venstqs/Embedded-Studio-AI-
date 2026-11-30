@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, BookOpen, Bug, Calculator, CircleDot, Pause, Trophy, Box, Check, CircleCheck, ClipboardList, Copy, Cpu, Download, Ellipsis, FilePlus, FolderOpen, Gauge, GraduationCap, Keyboard, LayoutGrid, LoaderCircle, Moon, Palette, PanelRight, Play, Plus, Search, Settings, Share2, Square, Sun, Terminal, X } from 'lucide-react';
+import { ArrowUpRight, BookOpen, Bug, Calculator, CircleDot, Pause, Trophy, Box, Check, CircleCheck, ClipboardList, Copy, Cpu, Download, Ellipsis, FilePlus, FolderOpen, Gauge, GraduationCap, Keyboard, LoaderCircle, Moon, Palette, PanelRight, Play, Plus, Search, Settings, Share2, Square, Sun, Terminal, X } from 'lucide-react';
 import type { Live, Note, PartType, Project } from './types';
 import { PARTS, PART_ORDER, designators, isBoard, partValue } from './parts/catalog';
 import { ArtDefs } from './parts/PartArt';
@@ -24,6 +24,10 @@ import type { Update } from './views/Workbench';
 import type { DockTab, Problem } from './views/SidePanel';
 import Home from './views/Home';
 import { CommandPalette, Dialog, GithubMark, Logo, Menu, ShortcutsDialog } from './views/ui';
+import type { Session } from '@supabase/supabase-js';
+import { cloud, merge, onSession, pull, push, remove as removeFromCloud } from './cloud';
+import { AccountButton, AuthDialog } from './views/Account';
+import type { SyncState } from './views/Account';
 import { XAVIERLABS } from './brand';
 import type { Command } from './views/ui';
 
@@ -38,6 +42,7 @@ type ViewName = 'home' | 'build' | 'discover';
 type Theme = 'dark' | 'light';
 const OLD_STORE = 'xavierlabs_project_v2';
 const LIST = 'xavierlabs_projects_v1';
+const TRIED = 'xavierlabs_tried_v1';
 const CURRENT = 'xavierlabs_current_v1';
 const PANEL_W = 'xavierlabs_panel_w';
 const THEME = 'xavierlabs_theme';
@@ -133,6 +138,54 @@ export default function App() {
   const [bom, setBom] = useState(false);
   const [addRequest, setAddRequest] = useState<{ type: PartType; n: number } | null>(null);
   const [tipsDone, setTipsDone] = useState<number[]>([]);
+  /** Starter circuits this person has opened, for the progress on the Learn page. */
+  const [tried, setTried] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(TRIED) ?? '[]') as string[]; } catch { return []; } });
+
+  // ---------- Account and cloud save ----------
+  const [session, setSession] = useState<Session | null>(null);
+  const [sync, setSync] = useState<SyncState>('off');
+  const [auth, setAuth] = useState<'signin' | 'signup' | null>(null);
+  /** The version of each project the account already has, so only changed ones are sent. */
+  const inCloud = useRef(new Map<string, number>());
+  const cloudReady = useRef(false);
+  const savedRef = useRef(saved);
+  savedRef.current = saved;
+  const currentRef = useRef(currentId);
+  currentRef.current = currentId;
+  const uid = session?.user.id ?? null;
+  useEffect(() => onSession(setSession), []);
+  const syncAll = useCallback(async () => {
+    setSync('syncing');
+    const r = await pull();
+    if ('error' in r) { setSync('error'); return; }
+    const { list, upload } = merge(savedRef.current, r.items, r.gone, currentRef.current);
+    setSaved(list);
+    persistList(list);
+    inCloud.current = new Map(r.items.map(x => [x.id, x.updated]));
+    const u = await push(upload);
+    if (!u.error) for (const x of upload) inCloud.current.set(x.id, x.updated);
+    cloudReady.current = true;
+    setSync(u.error ? 'error' : 'synced');
+  }, []);
+  useEffect(() => {
+    cloudReady.current = false;
+    if (!uid) { inCloud.current.clear(); setSync('off'); return; }
+    void syncAll();
+  }, [uid, syncAll]);
+  // Send each project to the account a moment after it changes.
+  useEffect(() => {
+    if (!uid || !cloudReady.current) return;
+    const changed = saved.filter(x => inCloud.current.get(x.id) !== x.updated);
+    if (!changed.length) return;
+    const t = setTimeout(() => {
+      setSync('syncing');
+      void push(changed).then(r => {
+        if (!r.error) for (const x of changed) inCloud.current.set(x.id, x.updated);
+        setSync(r.error ? 'error' : 'synced');
+      });
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [saved, uid]);
 
   const [running, setRunning] = useState(false);
   const [live, setLive] = useState<Record<string, Live>>({});
@@ -426,7 +479,12 @@ export default function App() {
     setToast({ text: 'A fault is hidden somewhere in this circuit. Run it, probe it, and find it.' });
   };
 
-  const openStarter = (id: string) => { const st = STARTERS.find(x => x.id === id); if (st) open({ ...st.build(), starter: st.id }); };
+  const openStarter = (id: string) => {
+    const st = STARTERS.find(x => x.id === id);
+    if (!st) return;
+    open({ ...st.build(), starter: st.id });
+    setTried(t => { if (t.includes(id)) return t; const n = [...t, id]; try { localStorage.setItem(TRIED, JSON.stringify(n)); } catch { /* ignore */ } return n; });
+  };
   const openSaved = (id: string) => {
     if (id === currentId) { setView('build'); return; }
     const found = saved.find(x => x.id === id);
@@ -438,6 +496,7 @@ export default function App() {
     const next = saved.filter(x => x.id !== id);
     setSaved(next);
     persistList(next);
+    if (uid) { inCloud.current.delete(id); void removeFromCloud(id); }
     const wasOpen = id === currentId;
     if (wasOpen) { setCurrentId(projectId()); pristine.current = project; setSaveState('idle'); }
     setToast({
@@ -575,7 +634,11 @@ export default function App() {
 
   const board = project.parts.find(p => isBoard(p.type));
   const starter = project.starter ? STARTERS.find(x => x.id === project.starter) : undefined;
-  const onPhoneBuild = view === 'build' ? 'hidden sm:inline-flex' : '';
+  const speedControl = (
+    <Menu label="Simulation speed" up buttonClass={`btn btn-ghost btn-sm h-8 gap-1 px-2 font-mono text-[11.5px] tabular-nums ${prefs.sim.speed !== 1 ? 'text-fg' : 'text-fg-2'}`}
+      trigger={<><Gauge size={14} aria-hidden="true" />{prefs.sim.speed}×</>}
+      items={SPEEDS.map(v => ({ label: `${v === prefs.sim.speed ? '✓ ' : ''}${v}× ${v < 1 ? 'slow motion' : v === 1 ? 'real time' : 'fast forward'}`, run: () => setSettings('sim', { speed: v }) }))} />
+  );
   const tabs: [ViewName, string, string][] = [['home', 'Learn', 'Learn'], ['build', 'Build', 'Build'], ['discover', 'Parts in 3D', 'Parts']];
 
   /** Built fresh each time the palette opens, so every command acts on the current project. */
@@ -623,23 +686,11 @@ export default function App() {
   return (
     <div className="flex h-full flex-col bg-app">
       <ArtDefs />
-      <header className="relative z-30 flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-2.5 sm:gap-3 sm:px-3">
+      <header className="relative z-30 flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-2.5 sm:gap-2.5 sm:px-3">
         <button onClick={() => setView('home')} className="flex shrink-0 items-center gap-2 rounded-md px-1 py-1" aria-label="XavierLabs home">
           <Logo size={22} />
-          <span className="hidden items-baseline gap-1.5 lg:flex">
-            <span className="text-[14px] font-semibold tracking-tight">XavierLabs</span>
-            <span className="rounded border border-line-2 px-1 font-mono text-[10px] font-medium text-fg-2">IDE</span>
-          </span>
+          <span className="hidden text-[14px] font-semibold tracking-tight xl:inline">XavierLabs</span>
         </button>
-        <div className="hidden sm:block">
-        <Menu label="XavierLabs apps" align="left" trigger={<LayoutGrid size={15} />} items={[
-          { label: 'XavierLabs IDE', hint: 'you are here', icon: <Logo size={14} />, run: () => setView('home') },
-          { label: 'XavierLabs AI', hint: 'research agents', icon: <Terminal size={14} />, run: () => window.open(XAVIERLABS.lab, '_blank', 'noopener') },
-          { label: 'XavierLabs site', hint: 'the lab', icon: <ArrowUpRight size={14} />, run: () => window.open(XAVIERLABS.site, '_blank', 'noopener') },
-          'divider',
-          { label: 'GitHub @venstqs', icon: <GithubMark size={14} />, run: () => window.open(XAVIERLABS.github, '_blank', 'noopener') },
-        ]} />
-        </div>
 
         <nav className="seg shrink-0" aria-label="Sections">
           {tabs.map(([v, label, short]) => (
@@ -650,14 +701,13 @@ export default function App() {
         </nav>
 
         {view === 'build' && (
-          <div className="hidden min-w-0 items-center gap-2 md:flex">
-            <span className="text-fg-3">/</span>
+          <div className="hidden min-w-0 items-center gap-1.5 md:flex">
             <input value={project.name} onChange={e => update(p => ({ ...p, name: e.target.value }), { key: 'name' })} aria-label="Project name"
-              className="h-7 w-[min(18rem,24vw)] min-w-0 rounded-md border border-transparent bg-transparent px-1.5 text-[13px] font-medium text-fg hover:border-line-2 focus:border-fg-3 focus:outline-none" />
+              className="h-8 w-[min(16rem,22vw)] min-w-0 rounded-md border border-transparent bg-transparent px-2 text-[13.5px] font-semibold text-fg hover:border-line-2 focus:border-fg-3 focus:outline-none" />
             {saveState !== 'idle' && (
               <span className="flex shrink-0 items-center gap-1 text-[12px] text-fg-3" aria-live="polite">
                 {saveState === 'saving' ? <LoaderCircle size={12} className="animate-spin" aria-hidden="true" /> : <Check size={12} aria-hidden="true" />}
-                {saveState === 'saving' ? 'Saving' : 'Saved'}
+                {saveState === 'saving' ? 'Saving' : uid ? 'Saved to your account' : 'Saved'}
               </span>
             )}
           </div>
@@ -665,15 +715,21 @@ export default function App() {
 
         <span className="flex-1" />
 
-        <button className="btn btn-ghost hidden h-8 w-60 justify-start gap-2 border-line text-fg-3 hover:text-fg-2 lg:inline-flex" onClick={() => setPalette(true)}>
-          <Search size={14} aria-hidden="true" /> Search or jump to
-          <span className="ml-auto flex gap-0.5"><span className="kbd">Ctrl</span><span className="kbd">K</span></span>
-        </button>
-        <button className={`btn btn-ghost btn-icon lg:hidden ${onPhoneBuild}`} onClick={() => setPalette(true)} aria-label="Search" data-tip="Search  Ctrl K"><Search size={15} /></button>
-        <button className={`btn btn-ghost btn-icon ${onPhoneBuild}`} onClick={() => setSettingsOpen('editor')} aria-label="Settings" data-tip="Settings  Ctrl ,"><Settings size={15} /></button>
-        <button className={`btn btn-ghost btn-icon ${onPhoneBuild}`} onClick={toggleTheme} aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} data-tip={theme === 'dark' ? 'Light theme' : 'Dark theme'}>
-          {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
-        </button>
+        {view === 'build' ? (
+          <button className="btn btn-ghost btn-icon hidden sm:inline-flex" onClick={() => setPalette(true)} aria-label="Search" data-tip="Search  Ctrl K"><Search size={15} /></button>
+        ) : (
+          <>
+            <button className="btn btn-ghost hidden h-8 w-56 justify-start gap-2 border-line text-fg-3 hover:text-fg-2 lg:inline-flex" onClick={() => setPalette(true)}>
+              <Search size={14} aria-hidden="true" /> Search or jump to
+              <span className="ml-auto flex gap-0.5"><span className="kbd">Ctrl</span><span className="kbd">K</span></span>
+            </button>
+            <button className="btn btn-ghost btn-icon lg:hidden" onClick={() => setPalette(true)} aria-label="Search" data-tip="Search  Ctrl K"><Search size={15} /></button>
+            <button className="btn btn-ghost btn-icon hidden sm:inline-flex" onClick={() => setSettingsOpen('editor')} aria-label="Settings" data-tip="Settings  Ctrl ,"><Settings size={15} /></button>
+            <button className="btn btn-ghost btn-icon" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} data-tip={theme === 'dark' ? 'Light theme' : 'Dark theme'}>
+              {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            </button>
+          </>
+        )}
 
         {view === 'build' && (
           <>
@@ -688,28 +744,27 @@ export default function App() {
               { label: project.faults?.length ? 'Remove the hidden fault' : 'Hide a fault (troubleshooting game)', icon: <Bug size={14} />, run: () => (project.faults?.length ? update(p => ({ ...p, faults: undefined })) : hideFault()) },
               { label: 'Create a lesson link…', icon: <GraduationCap size={14} />, run: () => setLessonDialog(true) },
               'divider',
+              { label: theme === 'dark' ? 'Light theme' : 'Dark theme', icon: theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />, run: toggleTheme },
               { label: 'Settings', icon: <Settings size={14} />, hint: 'Ctrl ,', run: () => setSettingsOpen('editor') },
               { label: 'Keyboard shortcuts', icon: <Keyboard size={14} />, hint: '?', run: () => setShortcuts(true) },
             ]} />
-            <button className="btn btn-ghost btn-sm hidden gap-1.5 xl:inline-flex" onClick={() => void share()} data-tip="Copy a link to this circuit"><Share2 size={14} /> Share</button>
-            <button className="btn btn-ghost btn-icon" onClick={togglePanel} aria-pressed={!!panel} aria-label="Toggle side panel" data-tip="Side panel" data-tip-pos="left"><PanelRight size={15} /></button>
-            <span className="divider-v hidden sm:block" />
-            <div className="hidden sm:block">
-            <Menu label="Simulation speed" trigger={<span className={`flex items-center gap-1 font-mono text-[11.5px] tabular-nums ${prefs.sim.speed !== 1 ? 'text-fg' : 'text-fg-2'}`}><Gauge size={14} />{prefs.sim.speed}×</span>}
-              items={SPEEDS.map(v => ({ label: `${v === prefs.sim.speed ? '✓ ' : ''}${v}× ${v < 1 ? 'slow motion' : v === 1 ? 'real time' : 'fast forward'}`, run: () => setSettings('sim', { speed: v }) }))} />
-            </div>
-            {running ? (
-              <button className="btn justify-between gap-2 sm:w-[9.5rem]" onClick={stop} aria-label="Stop the simulation" data-tip="Ctrl Enter" data-tip-pos="left">
-                <span className="flex items-center gap-2"><Square size={11} fill="currentColor" aria-hidden="true" /><span className="hidden sm:inline">Stop</span></span>
-                <span className="font-mono text-[12px] text-fg-2 tabular-nums">{seconds.toFixed(1)} s</span>
-              </button>
-            ) : (
-              <button className="btn btn-primary sm:w-[9.5rem]" onClick={start} aria-label="Start simulation" data-tip="Ctrl Enter" data-tip-pos="left">
-                <Play size={13} fill="currentColor" aria-hidden="true" /><span className="hidden sm:inline">Start simulation</span>
-              </button>
-            )}
+            <button className="btn btn-ghost btn-sm hidden h-8 gap-1.5 lg:inline-flex" onClick={() => void share()} data-tip="Copy a link to this circuit"><Share2 size={14} /> Share</button>
+            <button className="btn btn-ghost btn-icon hidden lg:inline-flex" onClick={togglePanel} aria-pressed={!!panel} aria-label="Toggle code panel" data-tip="Code panel" data-tip-pos="left"><PanelRight size={15} /></button>
           </>
         )}
+
+        <AccountButton session={session} sync={sync} onSignIn={() => setAuth('signin')} onSync={() => void syncAll()} />
+
+        {view === 'build' && (running ? (
+          <button className="btn h-8 justify-between gap-2 sm:w-[8.5rem]" onClick={stop} aria-label="Stop the simulation" data-tip="Ctrl Enter" data-tip-pos="left">
+            <span className="flex items-center gap-2"><Square size={11} fill="currentColor" aria-hidden="true" /><span className="hidden sm:inline">Stop</span></span>
+            <span className="font-mono text-[12px] text-fg-2 tabular-nums">{seconds.toFixed(1)} s</span>
+          </button>
+        ) : (
+          <button className="btn btn-primary h-8 sm:w-[8.5rem]" onClick={start} aria-label="Start simulation" data-tip="Ctrl Enter" data-tip-pos="left">
+            <Play size={13} fill="currentColor" aria-hidden="true" /><span className="hidden sm:inline">Start</span>
+          </button>
+        ))}
       </header>
 
       {notice && (
@@ -733,7 +788,7 @@ export default function App() {
                 guide={starter && panel !== 'guide' ? { done: tipsDone.length, total: starter.tryIt.length } : null}
                 onOpenGuide={() => setPanel('guide')}
                 serialTab={<SerialPanel code={project.code} running={running} serial={serial} onClear={() => setSerial(EMPTY_LOG)} onSend={sendSerial} onToast={text => setToast({ text })} />}
-                serialCount={serial.lines.length}
+                serialCount={serial.lines.length} speedControl={speedControl}
                 recorder={recorder.current} simNow={simNow} onClearProbes={() => { recorder.current.clear(); setSimNow(t => t + 1e-9); }}
                 debugCount={breakpoints.length} debugOpen={debugOpen} pausedLine={paused}
                 codeIssues={codeIssues} onCodeLine={showCodeLine} calcOpen={calcOpen}
@@ -773,11 +828,14 @@ export default function App() {
           </Suspense>
         )}
         {view === 'home' && (
-          <Home dark={theme === 'dark'} challengesDone={done} onChallenge={openChallenge} saved={saved} currentId={currentId} onOpenSaved={openSaved} onDelete={removeSaved} onOpen={openStarter}
-            onBlank={() => open(blankProject())} onDiscover={() => setView('discover')} />
+          <Home challengesDone={done} onChallenge={openChallenge} saved={saved} currentId={currentId} onOpenSaved={openSaved} onDelete={removeSaved} onOpen={openStarter}
+            onBlank={() => open(blankProject())} onDiscover={() => setView('discover')}
+            tried={tried} account={session ? { email: session.user.email ?? '', name: (session.user.user_metadata?.full_name as string | undefined) ?? null } : null}
+            accounts={!!cloud || import.meta.env.DEV} onSignUp={() => setAuth('signup')} />
         )}
       </main>
 
+      {auth && <AuthDialog start={auth} onClose={() => setAuth(null)} />}
       {palette && <CommandPalette commands={buildCommands()} onClose={() => setPalette(false)} />}
       {shortcuts && <ShortcutsDialog onClose={() => setShortcuts(false)} />}
       {lessonDialog && <LessonDialog project={project} onClose={() => setLessonDialog(false)} onDone={text => setToast({ text })} />}

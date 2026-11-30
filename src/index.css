@@ -99,7 +99,6 @@
 @theme inline {
   --font-sans: 'Geist', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'Geist Mono', ui-monospace, 'SFMono-Regular', monospace;
-  --font-panel: 'Saira Semi Condensed', 'Geist', ui-sans-serif, system-ui, sans-serif;
 
   --color-app: var(--app);
   --color-surface: var(--surface);
@@ -235,9 +234,11 @@
   }
   [data-tip-pos='top']:hover::after, [data-tip-pos='top']:focus-visible::after { top: auto; bottom: calc(100% + 6px); }
   [data-tip-pos='left']:hover::after { left: auto; right: 0; transform: none; }
+  [data-tip-pos='right']:hover::after, [data-tip-pos='right']:focus-visible::after { left: calc(100% + 8px); top: 50%; animation-name: tip-in-r; }
 }
 
 @keyframes tip-in { from { opacity: 0; transform: translate(-50%, -2px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes tip-in-r { from { opacity: 0; transform: translate(-2px, -50%); } to { opacity: 1; transform: translate(0, -50%); } }
 
 /* ---- Canvas ---- */
 .workplane { background-color: var(--canvas); touch-action: none; user-select: none; }
@@ -305,21 +306,6 @@ html[data-motion='off'] *, html[data-motion='off'] *::before, html[data-motion='
   * { transition: none !important; animation: none !important; }
 }
 
-/* ---- Front page ---- */
-.reveal { opacity: 0; transform: translateY(14px); transition: opacity 0.7s cubic-bezier(0.2, 0.7, 0.2, 1), transform 0.7s cubic-bezier(0.2, 0.7, 0.2, 1); }
-.reveal.in { opacity: 1; transform: none; }
-@keyframes hero-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
-.hero-in { animation: hero-in 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
-@keyframes scope-run { to { transform: translateX(-80px); } }
-.scope-run { animation: scope-run 1.6s linear infinite; }
-.iso-wrap { perspective: 900px; }
-.iso { transform: rotateX(52deg) rotateZ(-28deg) scale(0.92); transform-style: preserve-3d; transition: transform 0.8s cubic-bezier(0.2, 0.7, 0.2, 1); box-shadow: 0 30px 40px -18px rgb(0 0 0 / 0.55); }
-.bento:hover .iso { transform: rotateX(46deg) rotateZ(-22deg) scale(0.96); }
-.bento { transition: border-color 0.2s, opacity 0.7s cubic-bezier(0.2, 0.7, 0.2, 1), transform 0.7s cubic-bezier(0.2, 0.7, 0.2, 1); }
-.bento:hover { border-color: var(--line-2); }
-@media (prefers-reduced-motion: reduce) { .reveal, .hero-in { opacity: 1 !important; transform: none !important; } }
-html[data-motion='off'] .reveal, html[data-motion='off'] .hero-in { opacity: 1 !important; transform: none !important; }
-
 .no-scrollbar { scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 
@@ -335,57 +321,18 @@ html[data-motion='off'] .reveal, html[data-motion='off'] .hero-in { opacity: 1 !
 html[data-motion='off'] .line-flash { animation: none; opacity: 0.6; }
 @media (prefers-reduced-motion: reduce) { .line-flash { animation: none; opacity: 0.6; } }
 
-/* ---------- Learn page: a bench at night ---------- */
-/* Front-panel lettering, like the labels printed on test equipment. */
-.panel-label { font-family: var(--font-panel); font-weight: 600; font-size: 11.5px; letter-spacing: 0.16em; text-transform: uppercase; line-height: 1; }
-.bench-hero { background: radial-gradient(1100px 640px at 16% -12%, #1a1b20 0%, #0b0b0c 60%), #0b0b0c; }
-.bench-dots { position: absolute; inset: 0; pointer-events: none; background-image: radial-gradient(circle, rgb(255 255 255 / 0.055) 1.1px, transparent 1.5px); background-size: 22px 22px; }
-/* The cursor is a flashlight: the bench's dot grid shows up warm around it. */
-.bench-dots-lit {
-  background-image: radial-gradient(circle, rgb(255 214 168 / 0.6) 1.3px, transparent 1.8px);
-  -webkit-mask-image: radial-gradient(250px circle at var(--mx, 74%) var(--my, 42%), #000 0%, transparent 72%);
-  mask-image: radial-gradient(250px circle at var(--mx, 74%) var(--my, 42%), #000 0%, transparent 72%);
+/* ---------- Learn page ---------- */
+@layer components {
+  /* An oscilloscope's graticule. */
+  .scope-grid { background-image: linear-gradient(rgb(61 255 139 / 0.08) 1px, transparent 1px), linear-gradient(90deg, rgb(61 255 139 / 0.08) 1px, transparent 1px); background-size: 40px 20px; background-position: -1px -1px; }
+  .lcd { background: linear-gradient(180deg, #b9c6a4, #a9b694); box-shadow: inset 0 2px 8px rgb(0 0 0 / 0.35); border: 1px solid #262729; }
+  .iso-wrap { perspective: 900px; }
+  .iso { transform: rotateX(52deg) rotateZ(-28deg) scale(0.92); transform-style: preserve-3d; transition: transform 0.6s cubic-bezier(0.2, 0.7, 0.2, 1); box-shadow: 0 30px 40px -20px rgb(0 0 0 / 0.45); }
+  /* The tool pictures hold still until you point at one. */
+  .tool-run { animation: scroll-half 5s linear infinite paused; }
+  .tool-lane { animation: lane-scroll 4s linear infinite paused; }
+  .tool:hover :is(.tool-run, .tool-lane) { animation-play-state: running; }
+  .tool:hover .iso { transform: rotateX(46deg) rotateZ(-22deg) scale(0.96); }
 }
-.led-on { animation: led-on 300ms cubic-bezier(0.2, 0.9, 0.1, 1) both; }
-@keyframes led-on { from { opacity: 0; } 30% { opacity: 1; } to { opacity: 1; } }
-.led-blink { animation: led-blink 1s steps(1, end) infinite; }
-@keyframes led-blink { 0% { opacity: 1; } 50% { opacity: 0.06; } }
-.live-dot { width: 7px; height: 7px; flex: none; border-radius: 99px; background: #3dd68c; box-shadow: 0 0 0 3px rgb(61 214 140 / 0.18); animation: live-pulse 1.6s ease-in-out infinite; }
-@keyframes live-pulse { 50% { box-shadow: 0 0 0 5px rgb(61 214 140 / 0.06); } }
-
-/* The main button is a power switch: the knob slides and the track lights when you reach for it. */
-.power-btn { display: inline-flex; align-items: center; gap: 12px; height: 48px; padding: 0 20px 0 8px; border-radius: 999px; background: #f4f4f5; color: #0b0b0c; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; transition: transform 0.15s, box-shadow 0.2s; box-shadow: 0 10px 30px -12px rgb(255 255 255 / 0.25); }
-.power-btn:hover { box-shadow: 0 12px 36px -10px rgb(61 214 140 / 0.45); }
-.power-btn:active { transform: translateY(1px); }
-.power-btn:focus-visible, .hero-ghost:focus-visible { outline: 2px solid #f4f4f5; outline-offset: 3px; }
-.power-track { position: relative; width: 44px; height: 32px; border-radius: 999px; background: #18191c; box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.6); transition: background 0.25s; }
-.power-knob { position: absolute; top: 4px; left: 4px; width: 24px; height: 24px; border-radius: 999px; background: linear-gradient(#f4f4f5, #c9cbd0); box-shadow: 0 2px 4px rgb(0 0 0 / 0.5); transition: transform 0.25s cubic-bezier(0.3, 1.4, 0.5, 1); }
-.power-btn:hover .power-track, .power-btn:focus-visible .power-track { background: #1f9d5c; box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.4), 0 0 14px rgb(61 214 140 / 0.55); }
-.power-btn:hover .power-knob, .power-btn:focus-visible .power-knob { transform: translateX(12px); }
-.hero-ghost { display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 20px; border-radius: 999px; border: 1px solid #3a3b41; color: #e9eaec; font-size: 15px; font-weight: 500; transition: background 0.15s, border-color 0.15s; }
-.hero-ghost:hover { background: rgb(255 255 255 / 0.06); border-color: #55575e; }
-
-/* Test equipment: a dark body with screws, a recessed screen. */
-.device { border-radius: 18px; background: linear-gradient(180deg, #1d1e22, #141518); border: 1px solid #2a2b30; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 22px 44px -26px rgb(0 0 0 / 0.7); color: #e8e8ea; }
-.screw { width: 7px; height: 7px; border-radius: 99px; background: radial-gradient(circle at 35% 30%, #5b5e66, #24252a); box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.6); }
-.screw::after { content: ''; position: absolute; left: 1.5px; right: 1.5px; top: 3px; height: 1px; background: rgb(0 0 0 / 0.55); transform: rotate(35deg); }
-.screen { border-radius: 10px; border: 1px solid #262729; box-shadow: inset 0 2px 10px rgb(0 0 0 / 0.65); }
-.lcd { background: linear-gradient(180deg, #b9c6a4, #a9b694); box-shadow: inset 0 2px 8px rgb(0 0 0 / 0.35); border: 1px solid #262729; }
-.dial { transition: transform 0.5s cubic-bezier(0.3, 1.3, 0.5, 1); }
-.scope-band { background: #050c08; border-block: 1px solid #12261a; }
-.scope-grid { background-image: linear-gradient(rgb(61 255 139 / 0.08) 1px, transparent 1px), linear-gradient(90deg, rgb(61 255 139 / 0.08) 1px, transparent 1px); background-size: 46px 23px; background-position: -1px -1px; }
-.scope-wave { animation: scroll-half 5s linear infinite; filter: drop-shadow(0 0 4px rgb(61 255 139 / 0.55)); }
-.logic-lane { animation: logic-scroll 4s linear infinite; }
 @keyframes scroll-half { to { transform: translateX(-50%); } }
-@keyframes logic-scroll { to { transform: translateX(-200px); } }
-.inline-chip { margin-left: 10px; padding: 0 6px; border-radius: 4px; background: rgb(228 228 231 / 0.08); color: #8f949c; font-style: italic; }
-.paused-line { background: color-mix(in srgb, #f5a524 15%, transparent); box-shadow: inset 3px 0 0 #f5a524; }
-.status-led { width: 12px; height: 12px; border-radius: 99px; background: var(--surface-3); box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35); }
-.status-led.on { background: #3dd68c; box-shadow: 0 0 0 3px rgb(61 214 140 / 0.16), 0 0 12px rgb(61 214 140 / 0.7); }
-.board-card { border-radius: 16px; border: 1px solid var(--line); background: var(--surface); transition: transform 0.2s, border-color 0.2s, box-shadow 0.2s; }
-.board-card:hover { transform: translateY(-2px); border-color: var(--line-2); box-shadow: 0 18px 40px -24px rgb(0 0 0 / 0.45); }
-.board-card:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
-.power-strip { background: linear-gradient(180deg, #111215, #0b0b0c); border-top: 1px solid #1f2024; }
-.pcb-footer { background: #0b0d0c; border-top: 1px solid #1c2420; }
-html[data-motion='off'] :is(.led-on, .led-blink, .live-dot, .scope-wave, .logic-lane) { animation: none !important; }
-@media (prefers-reduced-motion: reduce) { :is(.led-on, .led-blink, .live-dot, .scope-wave, .logic-lane) { animation: none !important; } }
+@keyframes lane-scroll { to { transform: translateX(-200px); } }

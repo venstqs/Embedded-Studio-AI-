@@ -4,7 +4,7 @@ import {
   AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical,
   AlignVerticalDistributeCenter, ArrowRight, Box, BoxSelect, Camera, ChevronDown, ChevronRight, CircleAlert, CircleCheck, ClipboardPaste, Copy, Download, FileCode,
   Grid2x2, Hand, Image as ImageIcon, Info, Keyboard, Lightbulb, Map as MapIcon, Maximize2, Minus, MousePointer2, MousePointerClick, Plus, Redo2, Rotate3d, RotateCw,
-  Bug, Calculator as CalculatorIcon, CircuitBoard, Code as CodeIcon, Crosshair, Eye, GraduationCap, ListTree, Lock, LockOpen, Ruler, Shapes, Scissors, Search, ShieldCheck, Tag, Terminal, Trash2, TriangleAlert, Undo2, X, Zap,
+  Bug, Calculator as CalculatorIcon, CircuitBoard, Code as CodeIcon, Crosshair, Eye, GraduationCap, ListTree, Lock, LockOpen, Ruler, Shapes, Scissors, Search, ShieldCheck, Terminal, Trash2, TriangleAlert, Undo2, X,
 } from 'lucide-react';
 import type { CodeIssue } from '../sim/pincheck';
 import type { Live, Note, Part, PartType, Project, Rot, Wire } from '../types';
@@ -16,6 +16,7 @@ import { checkCircuit, netlist } from '../sim/check';
 import type { Issue } from '../sim/check';
 import type { ViewPreset } from './Bench3D';
 import { Count, Dock, ProbesPanel } from './Dock';
+import { Menu } from './ui';
 import type { DockState, DockTabDef, ProbeRow } from './Dock';
 import { nextProbe } from '../sim/probes';
 import type { ProbeRecorder } from '../sim/probes';
@@ -59,6 +60,8 @@ interface Props {
   /** The serial monitor, shown as a tab in the bottom dock, and how many lines it holds. */
   serialTab: ReactNode;
   serialCount: number;
+  /** The simulation speed menu, shown with the canvas controls. */
+  speedControl?: React.ReactNode;
   /** Voltage history of every probe, and the simulated time now in milliseconds. */
   recorder: ProbeRecorder;
   simNow: number;
@@ -90,10 +93,11 @@ const GROUPS = ['Boards', 'Basics', 'Chips', 'Inputs', 'Outputs', 'Sensors', 'In
 const TIME_DIVS = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
 const VOLT_DIVS = [0.5, 1, 2, 5];
 const FLOW_PREF = 'xavierlabs_show_flow';
+const DRAWER_PREF = 'xavierlabs_drawer';
 const MAT_PREF = 'xavierlabs_show_mat';
 const LABEL_PREF = 'xavierlabs_show_labels';
 const DOCK_PREF = 'xavierlabs_dock';
-const DOCK_DEFAULT: DockState = { open: true, tab: 'serial', h: 230 };
+const DOCK_DEFAULT: DockState = { open: false, tab: 'serial', h: 230 };
 
 /** Amps as a short readable string. */
 function formatAmps(a: number) {
@@ -137,7 +141,7 @@ type Drag =
   | null;
 
 export default function Workbench(props: Props) {
-  const { project, update, running, seconds, live, flow, notes, voltageAt, onLearn, fitKey, canUndo, canRedo, onUndo, onRedo, onToast, onShortcuts, addRequest, guide, onOpenGuide, dark, serialTab, serialCount, recorder, simNow, onClearProbes, timeline, replaying, replayT, debugTab, debugCount, debugOpen, pausedLine, codeIssues, onCodeLine, calcOpen } = props;
+  const { project, update, running, seconds, live, flow, notes, voltageAt, onLearn, fitKey, canUndo, canRedo, onUndo, onRedo, onToast, onShortcuts, addRequest, guide, onOpenGuide, dark, serialTab, serialCount, recorder, simNow, onClearProbes, timeline, replaying, replayT, debugTab, debugCount, debugOpen, pausedLine, codeIssues, onCodeLine, calcOpen, speedControl } = props;
   const { parts, wires } = project;
   const wrap = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -157,7 +161,14 @@ export default function Workbench(props: Props) {
   const [panel, setPanel] = useState<'check' | 'export' | null>(null);
   const [tool, setTool] = useState<'select' | 'pan' | 'probe' | 'measure'>('select');
   const [measure, setMeasure] = useState<{ a: { x: number; y: number }; b: { x: number; y: number } } | null>(null);
-  const [leftTab, setLeftTab] = useState<'parts' | 'outline'>('parts');
+  /** The drawer beside the rail: the parts library, the outliner, or closed. */
+  const [drawer, setDrawerState] = useState<'parts' | 'outline' | null>(() => {
+    try { const d = localStorage.getItem(DRAWER_PREF); if (d === 'parts' || d === 'outline' || d === 'none') return d === 'none' ? null : d; } catch { /* ignore */ }
+    return window.innerWidth >= 1100 ? 'parts' : null;
+  });
+  const setDrawer = (d: 'parts' | 'outline' | null) => { setDrawerState(d); try { localStorage.setItem(DRAWER_PREF, d ?? 'none'); } catch { /* ignore */ } };
+  const toggleDrawer = (d: 'parts' | 'outline') => setDrawer(drawer === d ? null : d);
+  const leftTab = drawer === 'outline' ? 'outline' : 'parts';
   const [outlineQ, setOutlineQ] = useState('');
   const [outClosed, setOutClosed] = useState<string[]>([]);
   const [dock, setDockState] = useState<DockState>(() => {
@@ -166,6 +177,12 @@ export default function Workbench(props: Props) {
   const setDock = useCallback((d: DockState) => { setDockState(d); try { localStorage.setItem(DOCK_PREF, JSON.stringify(d)); } catch { /* ignore */ } }, []);
   const openDock = useCallback((tab: string) => setDockState(d => { const n = { ...d, open: true, tab }; try { localStorage.setItem(DOCK_PREF, JSON.stringify(n)); } catch { /* ignore */ } return n; }), []);
   useEffect(() => { if (debugOpen) openDock('debug'); }, [debugOpen, openDock]);
+  // The drawer starts closed. The first time a run prints to the serial monitor, open it once so the output is seen.
+  const serialShown = useRef(false);
+  useEffect(() => { if (!running) serialShown.current = false; }, [running]);
+  useEffect(() => {
+    if (running && serialCount > 0 && !serialShown.current) { serialShown.current = true; setDockState(d => (d.open ? d : { ...d, open: true, tab: 'serial' })); }
+  }, [running, serialCount]);
   useEffect(() => { if (tool !== 'measure') setMeasure(null); }, [tool]);
   const [space, setSpace] = useState(false);
   const [mode, setMode] = useState<'2d' | '3d' | 'sch'>(() => { try { const m = localStorage.getItem(MODE_PREF); return m === '3d' || m === 'sch' ? m : '2d'; } catch { return '2d'; } });
@@ -972,19 +989,51 @@ export default function Workbench(props: Props) {
     </div>
   );
 
+  const railButton = (label: string, icon: React.ReactNode, on: boolean, onClick: () => void, badge = 0) => (
+    <button className={`relative grid h-9 w-9 place-items-center rounded-lg transition-colors ${on ? 'bg-surface-3 text-fg' : 'text-fg-2 hover:bg-surface-2 hover:text-fg'}`}
+      onClick={onClick} aria-pressed={on} aria-label={label.split('  ')[0]} data-tip={label} data-tip-pos="right">
+      {icon}
+      {badge > 0 && <span className="absolute -top-0.5 -right-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-inverse px-1 font-mono text-[9.5px] font-semibold text-on-inverse tabular-nums">{badge}</span>}
+    </button>
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-col md:flex-row">
-      {/* ---------- Parts library ---------- */}
-      <aside className="flex shrink-0 flex-col border-b border-line bg-surface md:w-[252px] md:border-r md:border-b-0" aria-label="Parts library">
-        <div className="hidden h-10 shrink-0 items-center gap-2 border-b border-line px-2 md:flex">
-          <div className="seg w-full" role="tablist" aria-label="Left panel">
-            <button role="tab" className="flex-1" aria-selected={leftTab === 'parts'} aria-checked={leftTab === 'parts'} onClick={() => setLeftTab('parts')}>
-              <Shapes size={12} className="mr-1" />Parts
-            </button>
-            <button role="tab" className="flex-1" aria-selected={leftTab === 'outline'} aria-checked={leftTab === 'outline'} onClick={() => setLeftTab('outline')}>
-              <ListTree size={12} className="mr-1" />Outliner<span className="ml-1 font-mono text-[10px] text-fg-3">{parts.length}</span>
-            </button>
-          </div>
+      {/* ---------- Rail: the drawers, the tools, and the extras ---------- */}
+      <nav className="hidden w-12 shrink-0 flex-col items-center gap-1 border-r border-line bg-surface py-2 md:flex" aria-label="Workspace">
+        {railButton('Parts', <Shapes size={17} />, drawer === 'parts', () => toggleDrawer('parts'))}
+        {railButton('Outliner', <ListTree size={17} />, drawer === 'outline', () => toggleDrawer('outline'))}
+        {mode === '2d' && (
+          <>
+            <span className="my-1.5 h-px w-6 bg-line" />
+            {railButton('Select  V', <MousePointer2 size={16} />, tool === 'select', () => setTool('select'))}
+            {railButton('Pan  H (or hold Space)', <Hand size={16} />, tool === 'pan', () => setTool('pan'))}
+            {railButton('Probe a pin  P', <Crosshair size={16} />, tool === 'probe', () => setTool(x => (x === 'probe' ? 'select' : 'probe')))}
+            {railButton('Measure  M', <Ruler size={16} />, tool === 'measure', () => setTool(x => (x === 'measure' ? 'select' : 'measure')))}
+          </>
+        )}
+        <span className="flex-1" />
+        {railButton('Calculators', <CalculatorIcon size={16} />, false, () => setCalc(true))}
+        {railButton(issueCount ? `${issueCount} to check` : 'Check the circuit', issueCount ? <TriangleAlert size={16} className={anyError ? 'text-bad' : 'text-warn'} /> : <ShieldCheck size={16} className="text-ok" />, checkOn, () => (checkOn ? setDock({ ...dock, open: false }) : openDock('problems')), issueCount)}
+        <div className="relative">
+          {railButton('Export', <Download size={16} />, panel === 'export', () => setPanel(p => (p === 'export' ? null : 'export')))}
+          {panel === 'export' && (
+            <div className="popover absolute bottom-0 left-[calc(100%+8px)] z-40 w-[244px] p-1" role="menu">
+              {mode === '3d'
+                ? menuItem('3D snapshot (PNG)', <Camera size={14} />, () => exportImage('png'))
+                : mode === 'sch' ? null : <>{menuItem('Image (PNG)', <ImageIcon size={14} />, () => exportImage('png'), undefined, !parts.length)}{menuItem('Drawing (SVG)', <ImageIcon size={14} />, () => exportImage('svg'), undefined, !parts.length)}</>}
+              {menuItem('SPICE netlist (.cir)', <FileCode size={14} />, exportNetlist, undefined, !parts.length)}
+              {menuItem('PCB layout (Gerber)…', <CircuitBoard size={14} />, () => { setPanel(null); setPcbOpen(true); }, undefined, !parts.length)}
+            </div>
+          )}
+        </div>
+      </nav>
+
+      {/* ---------- Drawer: parts library or outliner. On a phone the parts sit in a strip on top. ---------- */}
+      <aside className={`flex shrink-0 flex-col border-b border-line bg-surface md:w-[252px] md:border-r md:border-b-0 ${drawer ? '' : 'md:hidden'}`} aria-label={leftTab === 'outline' ? 'Outliner' : 'Parts library'}>
+        <div className="hidden h-11 shrink-0 items-center justify-between border-b border-line pr-1.5 pl-3.5 md:flex">
+          <h2 className="text-[13px] font-semibold">{leftTab === 'outline' ? <>Outliner <span className="font-normal text-fg-3 tabular-nums">{parts.length}</span></> : 'Parts'}</h2>
+          <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setDrawer(null)} aria-label="Close the drawer" data-tip="Close" data-tip-pos="left"><X size={14} /></button>
         </div>
         {leftTab === 'outline' && outliner}
         <div className={`p-2.5 ${leftTab === 'parts' ? 'hidden md:block' : 'hidden'}`}>
@@ -1042,80 +1091,8 @@ export default function Workbench(props: Props) {
               }} />
           </Suspense>
         )}
-        {/* Toolbar */}
-        <div className="no-scrollbar flex h-10 shrink-0 items-center gap-1 overflow-x-auto overflow-y-hidden border-b border-line bg-surface px-2 [&>*]:shrink-0" role="toolbar" aria-label="Edit">
-          <div className="seg mr-1" role="radiogroup" aria-label="View">
-            <button role="radio" aria-checked={mode === '2d'} onClick={() => setMode('2d')} data-tip="Flat drawing, for building">2D</button>
-            <button role="radio" aria-checked={mode === 'sch'} onClick={() => { setMode('sch'); setWiring(null); setTool('select'); }} data-tip="Schematic, drawn with symbols">Schematic</button>
-            <button role="radio" aria-checked={mode === '3d'} onClick={() => { setMode('3d'); setWiring(null); }} data-tip="See it built, in 3D">3D</button>
-          </div>
-          {mode === '2d' && (
-            <>
-              <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setTool('select')} aria-pressed={tool === 'select'} aria-label="Select tool" data-tip="Select  V"><MousePointer2 size={15} /></button>
-              <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setTool('pan')} aria-pressed={tool === 'pan'} aria-label="Pan tool" data-tip="Pan  H (or hold Space)"><Hand size={15} /></button>
-              <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setTool(x => (x === 'probe' ? 'select' : 'probe'))} aria-pressed={tool === 'probe'} aria-label="Probe tool" data-tip="Probe a pin  P"><Crosshair size={15} /></button>
-              <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setTool(x => (x === 'measure' ? 'select' : 'measure'))} aria-pressed={tool === 'measure'} aria-label="Measure tool" data-tip="Measure  M"><Ruler size={15} /></button>
-            </>
-          )}
-          <span className="divider-v mx-1" />
-          <button className="btn btn-ghost btn-sm btn-icon" onClick={onUndo} disabled={!canUndo || running} aria-label="Undo" data-tip="Undo  Ctrl Z"><Undo2 size={15} /></button>
-          <button className="btn btn-ghost btn-sm btn-icon" onClick={onRedo} disabled={!canRedo || running} aria-label="Redo" data-tip="Redo  Ctrl Shift Z"><Redo2 size={15} /></button>
-          <span className="divider-v mx-1" />
-          <button className="btn btn-ghost btn-sm btn-icon" onClick={rotateSel} disabled={!can.sel} aria-label="Rotate" data-tip="Rotate  R"><RotateCw size={15} /></button>
-          <button className="btn btn-ghost btn-sm btn-icon" onClick={duplicateSel} disabled={!can.sel || !gather()} aria-label="Duplicate" data-tip="Duplicate  Ctrl D"><Copy size={14} /></button>
-          <button className="btn btn-ghost btn-sm btn-icon" onClick={removeSel} disabled={!sel || running} aria-label="Delete" data-tip="Delete  Del"><Trash2 size={15} /></button>
-          {(selPart || selWire || multi) && <span className="chip ml-1.5 hidden whitespace-nowrap 2xl:inline-flex">{multi ? `${selIds.length} parts` : selPart ? (refs.get(selPart.id) ?? PARTS[selPart.type].name) : 'Wire'}</span>}
-          <span className="flex-1" />
-          <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setCalc(true)} aria-label="Calculators" data-tip="Calculators: LED resistor, divider, 555, Ohm's law"><CalculatorIcon size={15} /></button>
-          <button className="btn btn-ghost btn-sm" onClick={() => (checkOn ? setDock({ ...dock, open: false }) : openDock('problems'))} aria-pressed={checkOn} data-tip="Check the circuit and the code for mistakes">
-            {issueCount ? <TriangleAlert size={14} className={anyError ? 'text-bad' : 'text-warn'} aria-hidden="true" /> : <ShieldCheck size={14} className="text-ok" aria-hidden="true" />}
-            <span className="hidden 2xl:inline">Check</span>
-            {issueCount > 0 && <span className="font-mono text-[11px] tabular-nums">{issueCount}</span>}
-          </button>
-          {mode === '2d' ? (
-            <>
-              <button className="btn btn-ghost btn-sm" onClick={() => setShowMat(m => !m)} aria-pressed={showMat} data-tip="Anti-static reference mat">
-                <Grid2x2 size={14} aria-hidden="true" /> <span className="hidden 2xl:inline">Mat</span>
-              </button>
-              <button className="btn btn-ghost btn-sm" onClick={() => setShowLabels(l => !l)} aria-pressed={showLabels} data-tip="Part designators and values">
-                <Tag size={14} aria-hidden="true" /> <span className="hidden 2xl:inline">Labels</span>
-              </button>
-            </>
-          ) : mode === '3d' ? (
-            <div className="seg" role="group" aria-label="Camera">
-              {(['iso', 'top', 'front'] as const).map(n => (
-                <button key={n} aria-checked={preset.name === n} role="radio" onClick={() => setPreset(p => ({ name: n, n: p.n + 1 }))}>{n === 'iso' ? 'Iso' : n === 'top' ? 'Top' : 'Front'}</button>
-              ))}
-            </div>
-          ) : null}
-          <button className="btn btn-ghost btn-sm" onClick={() => setShowFlow(f => !f)} aria-pressed={showFlow} data-tip="Show current flowing while running">
-            <Zap size={14} aria-hidden="true" /> <span className="hidden 2xl:inline">Current</span>
-          </button>
-          <div className="relative">
-            <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setPanel(p => (p === 'export' ? null : 'export'))} aria-expanded={panel === 'export'} aria-label="Export" data-tip="Export" data-tip-pos="left"><Download size={15} /></button>
-            {panel === 'export' && (
-              <div className="popover absolute top-9 right-0 z-30 w-[244px] p-1" role="menu">
-                {mode === '3d'
-                  ? menuItem('3D snapshot (PNG)', <Camera size={14} />, () => exportImage('png'))
-                  : mode === 'sch' ? null : <>{menuItem('Image (PNG)', <ImageIcon size={14} />, () => exportImage('png'), undefined, !parts.length)}{menuItem('Drawing (SVG)', <ImageIcon size={14} />, () => exportImage('svg'), undefined, !parts.length)}</>}
-                {menuItem('SPICE netlist (.cir)', <FileCode size={14} />, exportNetlist, undefined, !parts.length)}
-                {menuItem('PCB layout (Gerber)…', <CircuitBoard size={14} />, () => { setPanel(null); setPcbOpen(true); }, undefined, !parts.length)}
-              </div>
-            )}
-          </div>
-          {mode === '2d' && (
-            <>
-              <span className="divider-v mx-1" />
-              <button className="btn btn-ghost btn-sm btn-icon" onClick={() => zoomButton(1 / 1.25)} aria-label="Zoom out" data-tip="Zoom out"><Minus size={15} /></button>
-              <button className="btn btn-ghost btn-sm w-14 font-mono text-[11.5px] tabular-nums" onClick={zoomReset} data-tip="Reset zoom">{Math.round(view.k * 100)}%</button>
-              <button className="btn btn-ghost btn-sm btn-icon" onClick={() => zoomButton(1.25)} aria-label="Zoom in" data-tip="Zoom in"><Plus size={15} /></button>
-            </>
-          )}
-          <button className="btn btn-ghost btn-sm btn-icon" onClick={fit} aria-label="Fit to screen" data-tip="Fit to screen  F" data-tip-pos="left"><Maximize2 size={14} /></button>
-        </div>
-
         {/* Workplane */}
-        <div ref={wrap} className="workplane relative min-h-0 flex-1 overflow-hidden"
+        <div ref={wrap} className="workplane @container relative min-h-0 flex-1 overflow-hidden"
           style={mode !== '2d' ? undefined : {
             backgroundImage: 'radial-gradient(circle, var(--grid) 1px, transparent 1.3px)',
             backgroundSize: `${dot}px ${dot}px`,
@@ -1456,7 +1433,7 @@ export default function Workbench(props: Props) {
 
           {/* Minimap */}
           {mode === '2d' && showMap && parts.length > 0 && size.w >= 560 && size.h >= 440 && (
-            <div className="popover absolute right-3 bottom-3 z-10 hidden overflow-hidden p-0 md:block" data-noexport="">
+            <div className="popover absolute right-3 bottom-[4.25rem] z-10 hidden overflow-hidden p-0 md:block" data-noexport="">
               <svg width={MAP_W} height={MAP_H} className="block cursor-pointer" aria-label="Minimap"
                 onPointerDown={e => { (e.currentTarget as Element).setPointerCapture(e.pointerId); mapTo(e); }}
                 onPointerMove={e => { if (e.buttons & 1) mapTo(e); }}>
@@ -1471,13 +1448,65 @@ export default function Workbench(props: Props) {
           )}
 
           {guide && !wiring && (
-            <button className="popover absolute bottom-3 left-3 flex h-9 items-center gap-2 px-3 text-[12.5px] font-medium hover:bg-surface-2" onClick={onOpenGuide}>
+            <button className="popover absolute bottom-[4.25rem] left-3 flex h-9 items-center gap-2 px-3 text-[12.5px] font-medium hover:bg-surface-2 @max-[640px]:top-3 @max-[640px]:bottom-auto" onClick={onOpenGuide}>
               <Lightbulb size={14} className="text-fg-2" aria-hidden="true" />
               Things to try
               <span className="font-mono text-[11.5px] text-fg-3">{guide.done}/{guide.total}</span>
               <ChevronRight size={14} className="text-fg-3" aria-hidden="true" />
             </button>
           )}
+
+          {/* ---------- Canvas controls ---------- */}
+          <div className="pointer-events-none absolute inset-x-3 bottom-3 z-20 flex flex-wrap-reverse items-end justify-between gap-2" data-noexport="">
+            <div className="pointer-events-auto flex min-w-0 items-center gap-1 rounded-xl border border-line-2 bg-surface p-1 shadow-[var(--shadow-sm)]" role="toolbar" aria-label="View and edit">
+              <div className="seg border-0 bg-transparent p-0" role="radiogroup" aria-label="View">
+                <button role="radio" aria-checked={mode === '2d'} onClick={() => setMode('2d')} data-tip="Flat drawing, for building" data-tip-pos="top">2D</button>
+                <button role="radio" aria-checked={mode === 'sch'} onClick={() => { setMode('sch'); setWiring(null); setTool('select'); }} data-tip="Schematic, drawn with symbols" data-tip-pos="top">
+                  <span className="@max-[620px]:hidden">Schematic</span><span className="@min-[620px]:hidden">Sch</span>
+                </button>
+                <button role="radio" aria-checked={mode === '3d'} onClick={() => { setMode('3d'); setWiring(null); }} data-tip="See it built, in 3D" data-tip-pos="top">3D</button>
+              </div>
+              <span className="divider-v mx-0.5" />
+              <button className="btn btn-ghost btn-sm btn-icon h-8 w-8" onClick={onUndo} disabled={!canUndo || running} aria-label="Undo" data-tip="Undo  Ctrl Z" data-tip-pos="top"><Undo2 size={15} /></button>
+              <button className="btn btn-ghost btn-sm btn-icon h-8 w-8" onClick={onRedo} disabled={!canRedo || running} aria-label="Redo" data-tip="Redo  Ctrl Shift Z" data-tip-pos="top"><Redo2 size={15} /></button>
+              {(selPart || selWire || multi) && (
+                <>
+                  <span className="divider-v mx-0.5" />
+                  <span className="hidden max-w-[9rem] truncate px-1.5 text-[12px] font-medium text-fg-2 @min-[760px]:inline">{multi ? `${selIds.length} parts` : selPart ? (refs.get(selPart.id) ?? PARTS[selPart.type].name) : 'Wire'}</span>
+                  <button className="btn btn-ghost btn-sm btn-icon h-8 w-8" onClick={rotateSel} disabled={!can.sel} aria-label="Rotate" data-tip="Rotate  R" data-tip-pos="top"><RotateCw size={15} /></button>
+                  <button className="btn btn-ghost btn-sm btn-icon h-8 w-8" onClick={duplicateSel} disabled={!can.sel || !gather()} aria-label="Duplicate" data-tip="Duplicate  Ctrl D" data-tip-pos="top"><Copy size={14} /></button>
+                  <button className="btn btn-ghost btn-sm btn-icon h-8 w-8" onClick={removeSel} disabled={!sel || running} aria-label="Delete" data-tip="Delete  Del" data-tip-pos="top"><Trash2 size={15} /></button>
+                </>
+              )}
+            </div>
+            <div className="pointer-events-auto ml-auto flex shrink-0 items-center gap-1 rounded-xl border border-line-2 bg-surface p-1 shadow-[var(--shadow-sm)]" role="toolbar" aria-label="Display">
+              {mode === '3d' && (
+                <div className="seg border-0 bg-transparent p-0" role="radiogroup" aria-label="Camera">
+                  {(['iso', 'top', 'front'] as const).map(n => (
+                    <button key={n} aria-checked={preset.name === n} role="radio" onClick={() => setPreset(p => ({ name: n, n: p.n + 1 }))}>{n === 'iso' ? 'Iso' : n === 'top' ? 'Top' : 'Front'}</button>
+                  ))}
+                </div>
+              )}
+              <Menu label="Show on the canvas" up buttonClass="btn btn-ghost btn-sm btn-icon h-8 w-8" trigger={<Eye size={15} />} items={[
+                ...(mode === '2d' ? [
+                  { label: `${showMat ? '✓ ' : ''}Reference mat`, run: () => setShowMat(m => !m) },
+                  { label: `${showLabels ? '✓ ' : ''}Part labels and values`, run: () => setShowLabels(l => !l) },
+                  { label: `${showMap ? '✓ ' : ''}Minimap`, run: () => setShowMap(m => !m) },
+                ] : []),
+                { label: `${showFlow ? '✓ ' : ''}Current flowing while it runs`, run: () => setShowFlow(f => !f) },
+              ]} />
+              {speedControl}
+              <span className="divider-v mx-0.5" />
+              {mode === '2d' && (
+                <>
+                  <button className="btn btn-ghost btn-sm btn-icon h-8 w-8" onClick={() => zoomButton(1 / 1.25)} aria-label="Zoom out" data-tip="Zoom out" data-tip-pos="top"><Minus size={15} /></button>
+                  <button className="btn btn-ghost btn-sm h-8 w-12 px-0 font-mono text-[11.5px] tabular-nums" onClick={zoomReset} data-tip="Reset zoom" data-tip-pos="top">{Math.round(view.k * 100)}%</button>
+                  <button className="btn btn-ghost btn-sm btn-icon h-8 w-8" onClick={() => zoomButton(1.25)} aria-label="Zoom in" data-tip="Zoom in" data-tip-pos="top"><Plus size={15} /></button>
+                </>
+              )}
+              <button className="btn btn-ghost btn-sm btn-icon h-8 w-8" onClick={fit} aria-label="Fit to screen" data-tip="Fit to screen  F" data-tip-pos="top"><Maximize2 size={14} /></button>
+            </div>
+          </div>
 
           {selPart && !multi && (
             <Inspector key={selPart.id} part={selPart} designator={refs.get(selPart.id) ?? ''} running={running} live={live[selPart.id]} notes={notes.filter(n => n.partId === selPart.id)}
@@ -1524,36 +1553,22 @@ export default function Workbench(props: Props) {
         </div>
 
         {timeline}
-        <Dock state={dock} setState={setDock} tabs={dockTabs} />
-
-        {/* Status bar */}
-        {/* Sized by its own width (it shares the row with the side panels), so nothing spills into the code panel. */}
-        <div className="@container h-7 shrink-0 overflow-hidden border-t border-line bg-surface text-[11.5px] text-fg-2">
-        <div className="flex h-full items-center gap-3 px-3">
-          <span className="flex shrink-0 items-center gap-1.5 font-medium text-fg">
-            <span className={`h-1.5 w-1.5 rounded-full ${running && pausedLine !== null && !replaying ? 'bg-warn' : running ? 'pulse-dot bg-ok' : 'bg-fg-3'}`} aria-hidden="true" />
-            {replaying ? <>Replay <span className="font-mono text-fg-2 tabular-nums">{seconds.toFixed(1)} s</span></>
-              : running && pausedLine !== null ? <>Paused at line {pausedLine} <span className="font-mono text-fg-2 tabular-nums">{seconds.toFixed(1)} s</span></>
-              : running ? <>Running <span className="font-mono text-fg-2 tabular-nums">{seconds.toFixed(1)} s</span></> : 'Ready'}
-          </span>
-          <span className="hidden shrink-0 @min-[430px]:inline">{board ? PARTS[board.type].name : 'No board'}{board ? ` · ${BOARDS[board.type as 'uno' | 'esp32'].vcc} V logic` : ''}</span>
-          {problemCount > 0 && (
-            <button className="flex shrink-0 items-center gap-1 font-medium text-warn" onClick={() => openDock('problems')} data-tip="Problems" data-tip-pos="top">
-              <TriangleAlert size={12} aria-hidden="true" />{problemCount}
-            </button>
-          )}
-          {tool !== 'select' && mode === '2d' && <span className="chip h-5 shrink-0 text-[10.5px] capitalize">{tool} tool</span>}
-          <span className="hidden min-w-0 flex-1 truncate text-fg-3 @min-[640px]:inline">{hint}</span>
-          <span className="flex-1 @min-[640px]:hidden" />
-          {mode === '2d' && <span ref={coordRef} className="hidden w-[150px] shrink-0 font-mono text-[11px] text-fg-3 tabular-nums @min-[720px]:inline" />}
-          <span className="hidden shrink-0 tabular-nums @min-[520px]:inline">{parts.length} parts</span>
-          <span className="hidden shrink-0 tabular-nums @min-[520px]:inline">{wires.length} wires</span>
-          {probes.length > 0 && <button className="hidden shrink-0 items-center gap-1 tabular-nums hover:text-fg @min-[520px]:flex" onClick={() => openDock('probes')}><Crosshair size={11} />{probes.length}</button>}
-          <button className="flex shrink-0 items-center gap-1 rounded px-1 hover:text-fg" onClick={onShortcuts} data-tip="Keyboard shortcuts" data-tip-pos="top">
-            <Keyboard size={13} aria-hidden="true" /><span className="sr-only">Keyboard shortcuts</span>
-          </button>
-        </div>
-        </div>
+        <Dock state={dock} setState={setDock} tabs={dockTabs} status={
+          <div className="flex min-w-0 items-center gap-3 px-2 text-[12px] text-fg-2">
+            <span className="flex shrink-0 items-center gap-1.5 font-medium text-fg">
+              <span className={`h-1.5 w-1.5 rounded-full ${running && pausedLine !== null && !replaying ? 'bg-warn' : running ? 'bg-ok' : 'bg-fg-3'}`} aria-hidden="true" />
+              {replaying ? <>Replay <span className="font-mono text-fg-2 tabular-nums">{seconds.toFixed(1)} s</span></>
+                : running && pausedLine !== null ? <>Paused at line {pausedLine}</>
+                : running ? <>Running <span className="font-mono text-fg-2 tabular-nums">{seconds.toFixed(1)} s</span></> : 'Ready'}
+            </span>
+            {tool !== 'select' && mode === '2d' && <span className="hidden shrink-0 capitalize @min-[560px]:inline">{tool} tool</span>}
+            <span className="hidden min-w-0 truncate text-fg-3 @min-[980px]:inline">{hint}</span>
+            {mode === '2d' && <span ref={coordRef} className="hidden w-[140px] shrink-0 font-mono text-[11px] text-fg-3 tabular-nums @min-[1180px]:inline" />}
+            <span className="hidden shrink-0 @min-[720px]:inline">{board ? PARTS[board.type].name : 'No board'}</span>
+            <span className="hidden shrink-0 tabular-nums @min-[820px]:inline">{parts.length} parts, {wires.length} wires</span>
+            <button className="hidden shrink-0 rounded p-1 hover:text-fg @min-[620px]:inline-flex" onClick={onShortcuts} aria-label="Keyboard shortcuts" data-tip="Keyboard shortcuts" data-tip-pos="top"><Keyboard size={13} aria-hidden="true" /></button>
+          </div>
+        } />
       </div>
 
       {ghost && !(ghost.over && mode === '2d') && (

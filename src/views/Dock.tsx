@@ -21,7 +21,7 @@ import { Menu } from './ui';
 export interface DockTabDef { id: string; label: string; icon: ReactNode; badge?: ReactNode; content: ReactNode }
 export interface DockState { open: boolean; tab: string; h: number }
 
-export function Dock({ tabs, state, setState }: { tabs: DockTabDef[]; state: DockState; setState: (s: DockState) => void }) {
+export function Dock({ tabs, state, setState, status }: { tabs: DockTabDef[]; state: DockState; setState: (s: DockState) => void; status?: React.ReactNode }) {
   const active = tabs.find(t => t.id === state.tab) ?? tabs[0];
   const startResize = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -54,6 +54,7 @@ export function Dock({ tabs, state, setState }: { tabs: DockTabDef[]; state: Doc
           })}
         </div>
         <span className="flex-1" />
+        {status}
         <button className="btn btn-ghost btn-sm btn-icon" onClick={() => setState({ ...state, open: !state.open })} aria-label={state.open ? 'Collapse panel' : 'Expand panel'} data-tip={state.open ? 'Collapse' : 'Expand'} data-tip-pos="left">
           {state.open ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
         </button>

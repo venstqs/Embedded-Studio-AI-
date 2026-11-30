@@ -40,7 +40,7 @@ export function GithubMark({ size = 16 }: { size?: number }) {
 export interface MenuItem { label: string; icon?: ReactNode; hint?: string; run: () => void; danger?: boolean }
 
 /** A button that opens a small menu. Closes on outside click, Escape, or choosing an item. */
-export function Menu({ trigger, label, items, align = 'right' }: { trigger: ReactNode; label: string; items: (MenuItem | 'divider')[]; align?: 'left' | 'right' }) {
+export function Menu({ trigger, label, items, align = 'right', header, buttonClass = 'btn btn-ghost btn-icon', up = false }: { trigger: ReactNode; label: string; items: (MenuItem | 'divider')[]; align?: 'left' | 'right'; header?: ReactNode; buttonClass?: string; up?: boolean }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -53,11 +53,12 @@ export function Menu({ trigger, label, items, align = 'right' }: { trigger: Reac
   }, [open]);
   return (
     <div ref={root} className="relative">
-      <button className="btn btn-ghost btn-icon" aria-label={label} aria-haspopup="menu" aria-expanded={open} data-tip={open ? undefined : label} onClick={() => setOpen(o => !o)}>
+      <button className={buttonClass} aria-label={label} aria-haspopup="menu" aria-expanded={open} data-tip={open ? undefined : label} onClick={() => setOpen(o => !o)}>
         {trigger}
       </button>
       {open && (
-        <div role="menu" className={`popover absolute top-[calc(100%+6px)] z-50 w-60 p-1 ${align === 'right' ? 'right-0' : 'left-0'}`}>
+        <div role="menu" className={`popover absolute z-50 w-60 p-1 ${up ? 'bottom-[calc(100%+6px)]' : 'top-[calc(100%+6px)]'} ${align === 'right' ? 'right-0' : 'left-0'}`}>
+          {header}
           {items.map((it, i) => it === 'divider'
             ? <div key={i} className="my-1 h-px bg-line" />
             : (
