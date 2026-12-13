@@ -336,3 +336,33 @@ html[data-motion='off'] .line-flash { animation: none; opacity: 0.6; }
 }
 @keyframes scroll-half { to { transform: translateX(-50%); } }
 @keyframes lane-scroll { to { transform: translateX(-200px); } }
+
+/* ---------- Learn landing: light from above, a lit screenshot, tiles that catch the cursor ---------- */
+@layer components {
+  .hero-glow { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(56% 42% at 50% -4%, color-mix(in srgb, var(--fg) 15%, transparent), transparent 72%); }
+  .hero-grid {
+    position: absolute; inset: 0; pointer-events: none;
+    background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
+    background-size: 72px 72px; background-position: center -1px;
+    -webkit-mask-image: radial-gradient(70% 55% at 50% 0%, #000 20%, transparent 78%); mask-image: radial-gradient(70% 55% at 50% 0%, #000 20%, transparent 78%);
+  }
+  .text-shine { background: linear-gradient(180deg, var(--fg) 35%, color-mix(in srgb, var(--fg) 58%, transparent)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .shot-frame {
+    padding: 1px; border-radius: 16px;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--fg) 34%, transparent), color-mix(in srgb, var(--fg) 8%, transparent) 30%, color-mix(in srgb, var(--fg) 4%, transparent));
+    box-shadow: 0 50px 120px -50px color-mix(in srgb, var(--fg) 22%, transparent), 0 30px 60px -30px rgb(0 0 0 / 0.5);
+  }
+  .shot-tilt { transform-origin: 50% 0; transform: perspective(2200px) rotateX(var(--tilt, 16deg)); transition: transform 0.15s linear; will-change: transform; }
+  .shot-fade { -webkit-mask-image: linear-gradient(#000 72%, transparent 98%); mask-image: linear-gradient(#000 72%, transparent 98%); }
+  .shot-glow { position: absolute; left: 8%; right: 8%; top: 4%; height: 50%; border-radius: 50%; pointer-events: none; background: color-mix(in srgb, var(--fg) 16%, transparent); filter: blur(90px); }
+  .spot { position: relative; isolation: isolate; }
+  .spot::before {
+    content: ''; position: absolute; inset: -1px; z-index: 1; border-radius: inherit; padding: 1px; pointer-events: none;
+    background: radial-gradient(320px circle at var(--x, 50%) var(--y, 0%), color-mix(in srgb, var(--fg) 45%, transparent), transparent 65%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    opacity: 0; transition: opacity 0.3s;
+  }
+  .spot:hover::before { opacity: 1; }
+  .band-glow { position: absolute; right: -10%; top: -60%; width: 60%; height: 220%; border-radius: 50%; pointer-events: none; background: color-mix(in srgb, var(--fg) 9%, transparent); filter: blur(80px); }
+}
+@media (prefers-reduced-motion: reduce) { .shot-tilt { transform: none; } }

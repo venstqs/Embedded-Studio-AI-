@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Box, Check, Cloud, Pause, Play, Plus, Trash2 } from 'lucide-react';
+import { Box, Check, ChevronRight, Cloud, Crosshair, Eye, Hand, ListTree, Maximize2, Minus, MousePointer2, Play, Plus, Ruler, Shapes, Square, Terminal, Trash2 } from 'lucide-react';
 import { Logo } from './ui';
 import { XAVIERLABS } from '../brand';
 import type { Live, PartType, Project } from '../types';
@@ -69,7 +69,7 @@ function CircuitPreview({ project, live }: { project: Project; live?: Record<str
 const dots = { backgroundImage: 'radial-gradient(circle, var(--grid) 1px, transparent 1.3px)', backgroundSize: '16px 16px' };
 
 /** Code drawn in the editor's colours, one [kind, text] piece at a time. */
-type Seg = [kind: '' | 'keyword' | 'function' | 'number' | 'comment' | 'punct', text: string];
+type Seg = [kind: '' | 'keyword' | 'function' | 'number' | 'comment' | 'punct' | 'string', text: string];
 const INK: Record<Seg[0], React.CSSProperties> = {
   '': {},
   keyword: { color: 'var(--code-keyword)', fontWeight: 600 },
@@ -77,90 +77,176 @@ const INK: Record<Seg[0], React.CSSProperties> = {
   number: { color: 'var(--code-number)' },
   comment: { color: 'var(--code-comment)', fontStyle: 'italic' },
   punct: { color: 'var(--code-punct)' },
+  string: { color: 'var(--code-string)' },
 };
 const Code = ({ segs }: { segs: Seg[] }) => <>{segs.map(([kind, text], i) => <span key={i} style={INK[kind]}>{text}</span>)}</>;
 
-// ---------- the hero: Blink, running ----------
+// ---------- the hero: the real lab, running Blink ----------
 
-const SKETCH: Seg[][] = [
+/** The Blink starter, line for line, in the editor's colours. */
+const BLINK: Seg[][] = [
+  [['comment', '// Blink: the "hello world" of electronics.']],
+  [['keyword', 'const'], ['', ' '], ['keyword', 'int'], ['', ' LED_PIN = '], ['number', '13'], ['punct', ';']],
+  [],
+  [['keyword', 'void'], ['', ' '], ['function', 'setup'], ['punct', '() {']],
+  [['', '  '], ['function', 'pinMode'], ['punct', '('], ['', 'LED_PIN'], ['punct', ', '], ['', 'OUTPUT'], ['punct', ');']],
+  [['', '  Serial.'], ['function', 'begin'], ['punct', '('], ['number', '9600'], ['punct', ');']],
+  [['punct', '}']],
+  [],
   [['keyword', 'void'], ['', ' '], ['function', 'loop'], ['punct', '() {']],
-  [['', '  '], ['function', 'digitalWrite'], ['punct', '('], ['number', '13'], ['punct', ', '], ['', 'HIGH'], ['punct', ');'], ['comment', '  // LED on']],
-  [['', '  '], ['function', 'delay'], ['punct', '('], ['number', '1000'], ['punct', ');'], ['comment', '             // wait a second']],
-  [['', '  '], ['function', 'digitalWrite'], ['punct', '('], ['number', '13'], ['punct', ', '], ['', 'LOW'], ['punct', ');'], ['comment', '   // LED off']],
+  [['', '  '], ['function', 'digitalWrite'], ['punct', '('], ['', 'LED_PIN'], ['punct', ', '], ['', 'HIGH'], ['punct', ');'], ['comment', '  // LED on']],
+  [['', '  Serial.'], ['function', 'println'], ['punct', '('], ['string', '"on"'], ['punct', ');']],
+  [['', '  '], ['function', 'delay'], ['punct', '('], ['number', '1000'], ['punct', ');']],
+  [],
+  [['', '  '], ['function', 'digitalWrite'], ['punct', '('], ['', 'LED_PIN'], ['punct', ', '], ['', 'LOW'], ['punct', ');'], ['comment', '   // LED off']],
+  [['', '  Serial.'], ['function', 'println'], ['punct', '('], ['string', '"off"'], ['punct', ');']],
   [['', '  '], ['function', 'delay'], ['punct', '('], ['number', '1000'], ['punct', ');']],
   [['punct', '}']],
 ];
-/** The running line and the LED, step by step. A digitalWrite takes no time on a real board; it holds a moment here so the eye can follow. */
-const STEPS = [{ line: 1, on: true, ms: 320 }, { line: 2, on: true, ms: 1000 }, { line: 3, on: false, ms: 320 }, { line: 4, on: false, ms: 1000 }];
+/** What runs, line by line (0-based), with the LED and what the serial monitor prints. Quick lines hold a moment so the eye can follow. */
+const RUN = [
+  { line: 9, on: true, ms: 280 }, { line: 10, on: true, ms: 280, print: 'on' }, { line: 11, on: true, ms: 1000 },
+  { line: 13, on: false, ms: 280 }, { line: 14, on: false, ms: 280, print: 'off' }, { line: 15, on: false, ms: 1000 },
+];
 
-function BlinkDemo() {
-  // The same circuit the first lesson opens, with a green LED.
+/** The Build screen as it really looks, drawn at 1120 px wide and scaled to fit, with Blink running in it. */
+function ProductShot({ tilt }: { tilt: React.RefObject<HTMLElement | null> }) {
   const project = useMemo(() => {
-    const p = STARTERS.find(s => s.id === 'blink')!.build();
+    const p = STARTERS.find(x => x.id === 'blink')!.build();
     return { ...p, parts: p.parts.map(x => (x.type === 'led' ? { ...x, props: { ...x.props, color: 'green' } } : x)) };
   }, []);
-  const [paused, setPaused] = useState(false);
-  const [step, setStep] = useState(0);
   const calm = still();
-  const moving = !paused && !calm;
+  const [step, setStep] = useState(0);
+  const [clock, setClock] = useState(0);
+  const [log, setLog] = useState<string[]>(['on', 'off', 'on', 'off']);
   useEffect(() => {
-    if (!moving) return;
-    const t = setTimeout(() => setStep(n => (n + 1) % STEPS.length), STEPS[step].ms);
+    if (calm) return;
+    const t = setTimeout(() => {
+      const next = (step + 1) % RUN.length;
+      setStep(next);
+      setClock(c => c + RUN[step].ms);
+      const say = RUN[next].print;
+      if (say) setLog(l => [...l.slice(-3), say]);
+    }, RUN[step].ms);
     return () => clearTimeout(t);
-  }, [step, moving]);
-  const { line, on } = calm ? STEPS[1] : STEPS[step];
+  }, [step, calm]);
+  const { line, on } = calm ? RUN[2] : RUN[step];
   const live = useMemo<Record<string, Live>>(() => ({ led: { b: on ? 1 : 0 }, board: { on: true } }), [on]);
 
+  // Drawn at a fixed size, then scaled, so it reads like a screenshot at any width.
+  const box = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setScale(Math.min(1, e.contentRect.width / 1120)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const rail = [Shapes, ListTree, null, MousePointer2, Hand, Crosshair, Ruler];
   return (
-    <figure className="min-w-0 overflow-hidden rounded-2xl border border-line-2 bg-surface shadow-[0_24px_48px_-30px_rgb(0_0_0/0.3)]">
-      <div className="flex h-11 items-center gap-2.5 border-b border-line pr-2 pl-4">
-        <span className="text-[13px] font-semibold">Blink an LED</span>
-        <span className="text-[12.5px] text-fg-2">{moving ? 'Running' : 'Paused'}</span>
-        <span className="flex-1" />
-        {!calm && (
-          <button className="btn btn-ghost btn-sm" onClick={() => setPaused(p => !p)} aria-pressed={paused}>
-            {paused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}{paused ? 'Play' : 'Pause'}
-          </button>
-        )}
-      </div>
-      <div className="aspect-[2.3/1] bg-canvas px-3 py-2 sm:px-6 sm:py-4" style={dots}><CircuitPreview project={project} live={live} /></div>
-      <div className="border-t border-line bg-[var(--code-bg)] py-2.5 font-mono text-[11px] leading-[21px] text-[var(--code-fg)] sm:text-[13px] sm:leading-[23px]" aria-hidden="true">
-        {SKETCH.map((segs, i) => (
-          <div key={i} className={`flex whitespace-pre ${i === line ? 'bg-[color-mix(in_srgb,var(--code-fg)_9%,transparent)] shadow-[inset_2px_0_0_var(--code-fg)]' : ''}`}>
-            <span className="w-8 shrink-0 pr-3 text-right text-[var(--code-gutter)] sm:w-11 sm:pr-4">{i + 9}</span>
-            <span><Code segs={segs} /></span>
+    <div ref={box} className="relative mx-auto w-full max-w-[1120px]" style={{ height: 660 * scale }}>
+      <div className="shot-glow" aria-hidden="true" />
+      <div className="shot-fade absolute top-0 left-0 origin-top-left" style={{ width: 1120, height: 660, scale: String(scale) }}>
+        <figure ref={tilt} className="shot-frame shot-tilt h-full" aria-label="The lab's Build screen running the Blink sketch">
+          <div className="flex h-full flex-col overflow-hidden rounded-[15px] bg-app text-left" aria-hidden="true">
+            <div className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-surface px-4">
+              <Logo size={20} />
+              <span className="seg"><span className="px-2.5 text-[12.5px] text-fg-2">Learn</span><span className="rounded-md bg-[var(--seg-on)] px-2.5 py-0.5 text-[12.5px] font-medium shadow-[inset_0_0_0_1px_var(--line-2)]">Build</span><span className="px-2.5 text-[12.5px] text-fg-2">Parts in 3D</span></span>
+              <span className="text-[13.5px] font-semibold">Blink an LED</span>
+              <span className="flex-1" />
+              <span className="flex h-8 w-[8.5rem] items-center justify-between rounded-md border border-line-2 bg-surface-2 px-3 text-[13px]">
+                <span className="flex items-center gap-2"><Square size={10} fill="currentColor" />Stop</span>
+                <span className="font-mono text-[12px] text-fg-2 tabular-nums">{(clock / 1000 + 4.2).toFixed(1)} s</span>
+              </span>
+            </div>
+            <div className="flex min-h-0 flex-1">
+              <div className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-line bg-surface py-2">
+                {rail.map((I, i) => (I ? <span key={i} className={`grid h-9 w-9 place-items-center rounded-lg ${i === 3 ? 'bg-surface-3 text-fg' : 'text-fg-2'}`}><I size={16} /></span> : <span key={i} className="my-1.5 h-px w-6 bg-line" />))}
+              </div>
+              <div className="relative min-w-0 flex-1 bg-canvas" style={dots}>
+                <div className="absolute inset-x-6 top-6 bottom-16"><CircuitPreview project={project} live={live} /></div>
+                <div className="absolute inset-x-3 bottom-3 flex items-end justify-between">
+                  <span className="flex items-center gap-1 rounded-xl border border-line-2 bg-surface p-1 text-[12.5px]">
+                    <span className="rounded-md bg-[var(--seg-on)] px-2.5 py-1 font-medium shadow-[inset_0_0_0_1px_var(--line-2)]">2D</span><span className="px-2.5 text-fg-2">Schematic</span><span className="px-2.5 text-fg-2">3D</span>
+                  </span>
+                  <span className="flex items-center gap-1 rounded-xl border border-line-2 bg-surface p-1 text-fg-2">
+                    <span className="grid h-7 w-7 place-items-center"><Eye size={14} /></span><span className="grid h-7 w-7 place-items-center"><Minus size={14} /></span>
+                    <span className="w-11 text-center font-mono text-[11.5px]">92%</span><span className="grid h-7 w-7 place-items-center"><Plus size={14} /></span><span className="grid h-7 w-7 place-items-center"><Maximize2 size={13} /></span>
+                  </span>
+                </div>
+              </div>
+              <div className="flex w-[380px] shrink-0 flex-col border-l border-line bg-[var(--code-bg)]">
+                <div className="flex h-10 shrink-0 items-center gap-4 border-b border-line px-4 text-[12.5px]"><span className="font-semibold text-fg">Code</span><span className="text-fg-3">Guide</span><span className="text-fg-3">Tutor</span></div>
+                <div className="flex-1 py-2 font-mono text-[12px] leading-[20px] text-[var(--code-fg)]">
+                  {BLINK.map((segs, i) => (
+                    <div key={i} className={`flex whitespace-pre ${i === line ? 'bg-[color-mix(in_srgb,var(--code-fg)_9%,transparent)] shadow-[inset_2px_0_0_var(--code-fg)]' : ''}`}>
+                      <span className="w-10 shrink-0 pr-3 text-right text-[var(--code-gutter)]">{i + 1}</span><Code segs={segs} />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="flex h-[104px] shrink-0 flex-col border-t border-line bg-surface">
+              <div className="flex h-8 shrink-0 items-center gap-2 px-3 text-[12px]">
+                <span className="flex items-center gap-1.5 rounded-md bg-surface-2 px-2 py-0.5 font-medium"><Terminal size={12} />Serial monitor</span>
+                <span className="text-fg-3">Probes</span><span className="text-fg-3">Problems</span><span className="text-fg-3">Debug</span>
+                <span className="flex-1" />
+                <span className="flex items-center gap-1.5 font-medium"><span className="h-1.5 w-1.5 rounded-full bg-ok" />Running</span>
+              </div>
+              <div className="flex-1 border-t border-line px-4 py-1.5 font-mono text-[12px] leading-[17px] text-[var(--code-fg)]">
+                {log.map((l, i) => <div key={i}>{l}</div>)}
+              </div>
+            </div>
           </div>
-        ))}
+        </figure>
       </div>
-      <figcaption className="sr-only">The Blink sketch running: digitalWrite turns the LED on pin 13 on, waits a second, turns it off and waits again.</figcaption>
-    </figure>
+    </div>
   );
 }
 
-function Hero({ onStart, onBlank, onSignUp }: { onStart: () => void; onBlank: () => void; onSignUp?: () => void }) {
+function Hero({ onStart, onBlank, onSignUp, onDiscover, scroller }: { onStart: () => void; onBlank: () => void; onSignUp?: () => void; onDiscover: () => void; scroller: React.RefObject<HTMLDivElement | null> }) {
+  // The screenshot leans back at first and settles flat as you scroll.
+  const tilt = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const sc = scroller.current, el = tilt.current;
+    if (!sc || !el) return;
+    if (still()) { el.style.setProperty('--tilt', '0deg'); return; }
+    const onScroll = () => el.style.setProperty('--tilt', `${Math.max(0, 16 - sc.scrollTop / 22)}deg`);
+    onScroll();
+    sc.addEventListener('scroll', onScroll, { passive: true });
+    return () => sc.removeEventListener('scroll', onScroll);
+  }, [scroller]);
   return (
-    <section className="mx-auto grid max-w-[1200px] gap-12 px-5 pt-10 pb-6 sm:px-10 sm:pt-14 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] lg:items-center lg:gap-14 lg:pt-20">
-      <div>
-        <h1 className="max-w-[34rem] text-[clamp(34px,10.4vw,40px)] leading-[1.02] font-semibold tracking-[-0.045em] text-balance sm:text-[54px] lg:text-[clamp(46px,3.9vw,56px)]">Learn electronics by building circuits.</h1>
-        <p className="mt-5 max-w-[31rem] text-[16px] leading-[1.6] text-pretty text-fg-2 sm:text-[17px]">
-          Wire parts on a breadboard, write the Arduino code and press Start to watch it work. There's no kit to buy and nothing to install.
+    <section className="relative overflow-hidden">
+      <div className="hero-grid" aria-hidden="true" />
+      <div className="hero-glow" aria-hidden="true" />
+      <div className="relative mx-auto flex max-w-[1200px] flex-col items-center px-5 pt-14 text-center sm:px-10 sm:pt-20 lg:pt-24">
+        <button onClick={onDiscover} className="group flex items-center gap-2 rounded-full border border-line-2 bg-surface/60 py-1 pr-2.5 pl-1 text-[13px] text-fg-2 backdrop-blur transition-colors hover:border-fg-3 hover:text-fg">
+          <span className="rounded-full bg-inverse px-2 py-0.5 text-[11.5px] font-semibold text-on-inverse">3D</span>
+          Every part, explained in 3D
+          <ChevronRight size={14} className="transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+        </button>
+        <h1 className="text-shine mt-7 max-w-[15ch] text-[clamp(40px,8vw,76px)] leading-[0.98] font-semibold tracking-[-0.05em] text-balance">Learn electronics by building circuits.</h1>
+        <p className="mt-6 max-w-[34rem] text-[16px] leading-[1.6] text-pretty text-fg-2 sm:text-[18px]">
+          Wire parts on a breadboard, write the Arduino code and press Start to watch it run. No kit to buy, nothing to install.
         </p>
-        <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+        <div className="mt-9 flex w-full flex-col justify-center gap-3 sm:w-auto sm:flex-row">
           {onSignUp ? (
             <>
-              <button className="btn btn-primary h-12 rounded-[10px] px-5 text-[15px]" onClick={onSignUp}>Sign up free</button>
-              <button className="btn h-12 rounded-[10px] px-5 text-[15px]" onClick={onStart}>Try it first</button>
+              <button className="btn btn-primary h-12 rounded-full px-6 text-[15px]" onClick={onSignUp}>Sign up free</button>
+              <button className="btn h-12 rounded-full px-6 text-[15px]" onClick={onStart}><Play size={14} fill="currentColor" aria-hidden="true" />Try it first</button>
             </>
           ) : (
             <>
-              <button className="btn btn-primary h-12 rounded-[10px] px-5 text-[15px]" onClick={onStart}>Build your first circuit</button>
-              <button className="btn h-12 rounded-[10px] px-5 text-[15px]" onClick={onBlank}><Plus size={16} aria-hidden="true" />New blank project</button>
+              <button className="btn btn-primary h-12 rounded-full px-6 text-[15px]" onClick={onStart}><Play size={14} fill="currentColor" aria-hidden="true" />Build your first circuit</button>
+              <button className="btn h-12 rounded-full px-6 text-[15px]" onClick={onBlank}><Plus size={16} aria-hidden="true" />New blank project</button>
             </>
           )}
         </div>
-        {onSignUp && <p className="mt-4 text-[13.5px] text-fg-2">Trying it needs no account. Sign up when you want your projects on every computer.</p>}
+        <div className="mt-14 w-full sm:mt-20"><ProductShot tilt={tilt} /></div>
       </div>
-      <BlinkDemo />
     </section>
   );
 }
@@ -175,9 +261,9 @@ function HowItWorks() {
   return (
     <section aria-labelledby="how">
       <h2 id="how" className="sr-only">How it works</h2>
-      <ol className="grid gap-px overflow-hidden rounded-2xl border border-line bg-line md:grid-cols-3">
+      <ol className="grid gap-4 md:grid-cols-3">
         {STEPS_HOW.map(([title, text, part], i) => (
-          <li key={title} className="flex gap-4 bg-surface p-6">
+          <li key={title} className="spot flex gap-4 rounded-2xl border border-line bg-surface p-6" onPointerMove={spot}>
             <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl border border-line bg-canvas"><PartThumb part={thumb(part)} size={32} /></span>
             <span>
               <span className="flex items-baseline gap-2"><span className="text-[13px] text-fg-3 tabular-nums">{i + 1}</span><span className="text-[16px] font-semibold tracking-[-0.015em]">{title}</span></span>
@@ -193,12 +279,13 @@ function HowItWorks() {
 /** The case for an account, at the end of the landing page. */
 function AccountBand({ onSignUp }: { onSignUp: () => void }) {
   return (
-    <section aria-labelledby="account" className="flex flex-col items-start gap-6 rounded-2xl border border-line bg-surface p-8 md:flex-row md:items-center md:justify-between md:p-10">
-      <div className="max-w-[36rem]">
+    <section aria-labelledby="account" className="spot relative flex flex-col items-start gap-6 overflow-hidden rounded-3xl border border-line bg-surface p-8 md:flex-row md:items-center md:justify-between md:p-12" onPointerMove={spot}>
+      <div className="band-glow" aria-hidden="true" />
+      <div className="relative max-w-[36rem]">
         <h2 id="account" className="text-[24px] leading-tight font-semibold tracking-[-0.03em] sm:text-[28px]">Keep your projects on every computer.</h2>
         <p className="mt-2 text-[15px] leading-relaxed text-fg-2">Make a free account and everything you build saves to it. Start at school, finish at home.</p>
       </div>
-      <button className="btn btn-primary h-12 shrink-0 rounded-[10px] px-6 text-[15px]" onClick={onSignUp}>Sign up free</button>
+      <button className="btn btn-primary relative h-12 shrink-0 rounded-full px-6 text-[15px]" onClick={onSignUp}>Sign up free</button>
     </section>
   );
 }
@@ -208,7 +295,7 @@ function AccountBand({ onSignUp }: { onSignUp: () => void }) {
 function Heading({ id, title, note }: { id: string; title: string; note?: string }) {
   return (
     <div className="max-w-[40rem]">
-      <h2 id={id} className="text-[28px] leading-[1.1] font-semibold tracking-[-0.035em] sm:text-[34px]">{title}</h2>
+      <h2 id={id} className="text-shine text-[28px] leading-[1.1] font-semibold tracking-[-0.035em] sm:text-[36px]">{title}</h2>
       {note && <p className="mt-3 text-[15px] leading-relaxed text-pretty text-fg-2">{note}</p>}
     </div>
   );
@@ -501,40 +588,53 @@ function SchematicArt() {
 
 function ThreeDArt() {
   const project = useMemo(() => STARTERS.find(s => s.id === 'ne555')?.build() ?? STARTERS[0].build(), []);
+  // ne555: the circuit with the most going on, so the 3D picture has something to show.
   return (
     <div className="iso-wrap grid h-full place-items-center overflow-hidden">
-      <div className="iso aspect-[4/3] w-[64%] rounded-lg border border-line-2 bg-surface p-2" style={dots}><CircuitPreview project={project} /></div>
+      <div className="iso aspect-[4/3] w-[min(64%,420px)] rounded-lg border border-line-2 bg-surface p-2" style={dots}><CircuitPreview project={project} /></div>
     </div>
   );
 }
 
-const TOOLS: [title: string, text: string, Art: () => ReactNode][] = [
-  ['Oscilloscope', 'Probe any pin and watch its signal change over time.', ScopeArt],
-  ['Multimeter', 'Measure volts, milliamps and ohms anywhere in the circuit.', MeterArt],
-  ['Logic analyzer', 'Every digital pin on its own lane, with cursors to time the edges.', LogicArt],
-  ['Debugger', 'Pause on a line, step through the sketch and watch each variable change.', DebugArt],
-  ['Schematic', 'Drawn for you from the breadboard, with the voltage on every wire.', SchematicArt],
-  ['3D view', 'The same circuit at true scale. Orbit around it while it runs.', ThreeDArt],
-];
+/** Lights the tile's edge where the cursor is. */
+const spot = (e: React.PointerEvent<HTMLElement>) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  e.currentTarget.style.setProperty('--x', `${e.clientX - r.left}px`);
+  e.currentTarget.style.setProperty('--y', `${e.clientY - r.top}px`);
+};
 
-function Tools({ onDiscover }: { onDiscover: () => void }) {
+function Tile({ title, text, className = '', children }: { title: string; text: string; className?: string; children: ReactNode }) {
+  return (
+    <li className={`spot tool flex flex-col overflow-hidden rounded-2xl border border-line bg-surface ${className}`} onPointerMove={spot}>
+      <div className="p-6 pb-0">
+        <h3 className="text-[16px] font-semibold tracking-[-0.015em]">{title}</h3>
+        <p className="mt-1 max-w-[30rem] text-[13.5px] leading-relaxed text-fg-2">{text}</p>
+      </div>
+      <div className="min-h-0 flex-1 p-4 pt-5">{children}</div>
+    </li>
+  );
+}
+
+function Bento({ onDiscover }: { onDiscover: () => void }) {
   return (
     <section aria-labelledby="tools">
-      <Heading id="tools" title="Built-in tools" note="They all read the same running simulation, so what they show is what your circuit is doing." />
-      <ul className="mt-10 grid gap-x-6 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
-        {TOOLS.map(([title, text, Art]) => (
-          <li key={title} className="tool">
-            <div className="h-[170px] overflow-hidden rounded-xl border border-line bg-canvas p-3" style={dots}><Art /></div>
-            <h3 className="mt-4 text-[15px] font-semibold tracking-[-0.01em]">{title}</h3>
-            <p className="mt-1 text-[13.5px] leading-relaxed text-fg-2">{text}</p>
-          </li>
-        ))}
+      <div className="mx-auto max-w-[44rem] text-center">
+        <h2 id="tools" className="text-shine text-[clamp(30px,5vw,48px)] leading-[1.05] font-semibold tracking-[-0.04em] text-balance">Every tool from a real bench, built in.</h2>
+        <p className="mt-4 text-[16px] leading-relaxed text-pretty text-fg-2">They all read the same running simulation, so what they show is what your circuit is doing.</p>
+      </div>
+      <ul className="mt-12 grid auto-rows-[minmax(250px,auto)] gap-4 md:grid-cols-2 lg:grid-cols-6">
+        <Tile title="See it built in 3D" text="The same circuit at true scale, every part modelled. Orbit around it while it runs." className="md:col-span-2 lg:col-span-4 lg:row-span-2">
+          <div className="h-full min-h-[260px] rounded-xl border border-line bg-canvas" style={dots}><ThreeDArt /></div>
+        </Tile>
+        <Tile title="Oscilloscope" text="Probe any pin and watch its signal over time." className="lg:col-span-2"><div className="h-[150px]"><ScopeArt /></div></Tile>
+        <Tile title="Multimeter" text="Volts, milliamps and ohms, anywhere in the circuit." className="lg:col-span-2"><div className="h-[150px] rounded-xl border border-line bg-canvas" style={dots}><MeterArt /></div></Tile>
+        <Tile title="Debugger" text="Pause on a line and watch every variable change." className="lg:col-span-2"><div className="h-[150px]"><DebugArt /></div></Tile>
+        <Tile title="Schematic" text="Drawn for you from the breadboard, with voltages on every wire." className="lg:col-span-2"><div className="h-[150px] rounded-xl border border-line bg-canvas p-2" style={dots}><SchematicArt /></div></Tile>
+        <Tile title="Logic analyzer" text="Every digital pin on its own lane, with cursors to time the edges." className="lg:col-span-2"><div className="h-[150px]"><LogicArt /></div></Tile>
       </ul>
-      <div className="mt-12 flex flex-col items-start gap-5 border-t border-line pt-8 md:flex-row md:items-center md:justify-between">
-        <p className="max-w-[46rem] text-[14px] leading-relaxed text-fg-2">
-          Also in the lab: a serial monitor and plotter, a code and wiring check, calculators, custom chips, PCB export, timeline replay, share links, classroom lessons and fault hunting.
-        </p>
-        <button className="btn shrink-0" onClick={onDiscover}><Box size={14} aria-hidden="true" />See every part in 3D</button>
+      <div className="mt-8 flex flex-col items-center gap-4 text-center">
+        <p className="max-w-[46rem] text-[14px] leading-relaxed text-fg-2">Also in the lab: a serial monitor and plotter, a code and wiring check, calculators, custom chips, PCB export, timeline replay, share links, classroom lessons and fault hunting.</p>
+        <button className="btn h-10 rounded-full px-5" onClick={onDiscover}><Box size={14} aria-hidden="true" />See every part in 3D</button>
       </div>
     </section>
   );
@@ -675,9 +775,11 @@ interface Props {
 }
 
 export default function Home({ saved, currentId, challengesDone, tried, account, accounts, onSignUp, onChallenge, onOpenSaved, onDelete, onOpen, onBlank, onDiscover }: Props) {
-  const returning = !!account || saved.length > 0;
+  const scroller = useRef<HTMLDivElement>(null);
+  // Signed in: the dashboard. Signed out: the landing page, with any projects saved in this browser under the hero.
+  const returning = !!account;
   return (
-    <div className="scroll h-full overflow-auto">
+    <div ref={scroller} className="scroll h-full overflow-auto">
       {returning ? (
         <>
           <Dashboard saved={saved} currentId={currentId} tried={tried} done={challengesDone} account={account} accounts={accounts}
@@ -689,11 +791,13 @@ export default function Home({ saved, currentId, challengesDone, tried, account,
         </>
       ) : (
         <>
-          <Hero onStart={() => onOpen('blink')} onBlank={onBlank} onSignUp={accounts ? onSignUp : undefined} />
-          <div className="mx-auto mt-20 max-w-[1200px] space-y-24 px-5 sm:px-10 lg:mt-28 lg:space-y-32">
+          <Hero onStart={() => onOpen('blink')} onBlank={onBlank} onSignUp={accounts ? onSignUp : undefined} onDiscover={onDiscover} scroller={scroller} />
+          <div className="mx-auto mt-24 max-w-[1200px] space-y-24 px-5 sm:px-10 lg:mt-32 lg:space-y-36">
+            {saved.length > 0 && <Projects saved={saved} currentId={currentId} onOpen={onOpenSaved} onDelete={onDelete} />}
             <HowItWorks />
-            <Circuits onOpen={onOpen} />
-            <Tools onDiscover={onDiscover} />
+            <Circuits onOpen={onOpen} tried={tried} />
+            <Challenges done={challengesDone} onChallenge={onChallenge} />
+            <Bento onDiscover={onDiscover} />
             {accounts && <AccountBand onSignUp={onSignUp} />}
           </div>
         </>

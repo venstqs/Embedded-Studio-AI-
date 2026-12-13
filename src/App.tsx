@@ -119,7 +119,8 @@ const INITIAL = (() => {
 })();
 
 export default function App() {
-  const [view, setView] = useState<ViewName>(INITIAL ? 'build' : 'home');
+  // The site always opens on Learn. The last project stays loaded, one click away under Build; share links still open straight into Build.
+  const [view, setView] = useState<ViewName>('home');
   const [theme, setTheme] = useState<Theme>(() => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'));
   const [hist, setHist] = useState<Hist>(() => fresh(INITIAL?.project ?? { ...STARTERS[0].build(), starter: 'blink' }));
   const project = hist.present;

@@ -18,7 +18,7 @@
 - **Learn** from 18 starter circuits, 7 challenges, a fault-hunting game and a 3D explorer for every part. Calculators cover LED resistors, voltage dividers, the 555 timer and Ohm's law.
 - **Share and export** share links, lesson links, project files, PNG and SVG drawings, a SPICE netlist, a parts list and a PCB layout as Gerber files.
 
-Everything runs in the browser. There is no account and no server: your projects are saved in your browser.
+Everything runs in the browser, with nothing to install. Projects save in your browser, and an optional account syncs them across computers.
 
 ## Parts
 
