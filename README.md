@@ -5,7 +5,13 @@
   <p><a href="https://venstqs.github.io/Embedded-Studio-AI-/"><strong>Open the lab</strong></a></p>
 </div>
 
-![An Arduino and a breadboard with a lit rainbow LED strip, in the XavierLabs IDE 3D view](public/og.png)
+[![A weather station being wired, coded and run in the lab, then the oscilloscope, the debugger, the 3D view and the PCB export](docs/showcase.webp)](https://venstqs.github.io/Embedded-Studio-AI-/)
+
+## Why I made it
+
+I kept getting bottlenecked by Tinkercad, so I started building my own. Tinkercad is what inspired this, and it's still a great place to start. This one also has an ESP32 and a 3D view of your circuit while it runs.
+
+It's free, and you don't need an account.
 
 ## What you can do
 
@@ -17,6 +23,10 @@
 - **See it three ways:** on the breadboard, as a schematic, and as a 3D model of the build.
 - **Learn** from 18 starter circuits, 7 challenges, a fault-hunting game and a 3D explorer for every part. Calculators cover LED resistors, voltage dividers, the 555 timer and Ohm's law.
 - **Share and export** share links, lesson links, project files, PNG and SVG drawings, a SPICE netlist, a parts list and a PCB layout as Gerber files.
+
+| Measure | Debug | See it in 3D |
+|---|---|---|
+| ![An oscilloscope on the breadboard showing a PWM signal](docs/measure.jpg) | ![The code paused on a breakpoint](docs/debug.jpg) | ![The rainbow strip circuit running in 3D](docs/3d.jpg) |
 
 Everything runs in the browser, with nothing to install. Projects save in your browser, and an optional account syncs them across computers.
 
@@ -45,6 +55,12 @@ With an account, projects save to the cloud and open on any computer. Without on
 3. In Authentication, then URL Configuration, set the Site URL to `https://venstqs.github.io/Embedded-Studio-AI-/` and add `http://localhost:5173/Embedded-Studio-AI-/` to the redirect URLs.
 4. Copy the project URL and the anon (public) key from Project Settings, then API, into [`src/cloud.config.ts`](src/cloud.config.ts). The anon key is meant to be public.
 5. For "Continue with Google", turn on the Google provider in Authentication, then Providers. Email sign-up works without it.
+
+## Still rough
+
+- The PCB export is a single-layer draft. Traces cross on most circuits, so check the files in KiCad before you order a board.
+
+Found a bug, or want a part added? [Open an issue](https://github.com/venstqs/Embedded-Studio-AI-/issues).
 
 ## Run it locally
 
